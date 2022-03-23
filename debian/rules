@@ -1,5 +1,9 @@
 #!/usr/bin/make -f
 
+EXTENDED_PATH := $(PATH):$(shell pwd)/build/bin
+
 %:
 	dh $@ --buildsystem=cmake --builddirectory=build -Pbuild/debian --parallel
 
+override_dh_auto_test:
+	PATH=$(EXTENDED_PATH) dh_auto_test

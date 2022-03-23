@@ -1,3 +1,10 @@
+barrier (2.4.0) unstable; urgency=medium
+
+  [ Andrew L. Moore ]
+  * Extend PATH used by `dh_auto_test` to include `guiunittests`.
+
+ -- Andrew L. Moore (Server: elle.slewsys.org) <slewsys@gmail.com>  Wed, 23 Aug 2022 02:25:23 +0000
+
 barrier (2.3.3) UNRELEASED; urgency=medium
 
   [ Aaron Bieber ]
