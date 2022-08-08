@@ -50,6 +50,6 @@ end
 # One way to find the actual name of a computer is to run hostname from a command window
 section: aliases
 	# Laptop is actually known as John-Smiths-MacBook-3.local
-	John-Smiths-MacBook-3.local:
-		desktop2
+	desktop2:
+		John-Smiths-MacBook-3.local
 end
