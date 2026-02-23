@@ -91,6 +91,17 @@
 // enable; <unused>
 #define BARRIER_MSG_FAKE_INPUT        BARRIER_HOOK_LAST_MSG + 12
 
+namespace {
+SInt32
+accumulateWheelDelta(SInt32 delta, SInt32& remainder)
+{
+    remainder += delta;
+    const SInt32 steps = remainder / WHEEL_DELTA;
+    remainder -= steps * WHEEL_DELTA;
+    return steps * WHEEL_DELTA;
+}
+}
+
 //
 // MSWindowsDesks
 //
@@ -104,6 +115,8 @@ MSWindowsDesks::MSWindowsDesks(bool isPrimary, bool noHooks,
     m_x(0), m_y(0),
     m_w(0), m_h(0),
     m_xCenter(0), m_yCenter(0),
+    m_xWheelRemainder(0),
+    m_yWheelRemainder(0),
     m_multimon(false),
     m_timer(NULL),
     m_screensaver(screensaver),
@@ -655,6 +668,8 @@ void MSWindowsDesks::desk_thread(Desk* desk)
 
         case BARRIER_MSG_ENTER:
             m_isOnScreen = true;
+            m_xWheelRemainder = 0;
+            m_yWheelRemainder = 0;
             deskEnter(desk);
             break;
 
@@ -685,13 +700,20 @@ void MSWindowsDesks::desk_thread(Desk* desk)
             break;
 
         case BARRIER_MSG_FAKE_WHEEL:
-            if (msg.lParam != 0) {
-                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (DWORD)msg.lParam, 0);
+        {
+            const SInt32 xDelta = accumulateWheelDelta(
+                static_cast<SInt32>(msg.wParam), m_xWheelRemainder);
+            const SInt32 yDelta = accumulateWheelDelta(
+                static_cast<SInt32>(msg.lParam), m_yWheelRemainder);
+
+            if (yDelta != 0) {
+                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(yDelta), 0);
             }
-            else if (IsWindowsVistaOrGreater() && msg.wParam != 0) {
-                mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, (DWORD)msg.wParam, 0);
+            if (IsWindowsVistaOrGreater() && xDelta != 0) {
+                mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, static_cast<DWORD>(xDelta), 0);
             }
             break;
+        }
 
         case BARRIER_MSG_CURSOR_POS: {
             POINT* pos = reinterpret_cast<POINT*>(msg.wParam);

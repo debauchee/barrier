@@ -263,6 +263,8 @@ private:
     SInt32                m_x, m_y;
     SInt32                m_w, m_h;
     SInt32                m_xCenter, m_yCenter;
+    SInt32                m_xWheelRemainder;
+    SInt32                m_yWheelRemainder;
 
     // true if system appears to have multiple monitors
     bool                m_multimon;
