@@ -56,6 +56,27 @@ enum {
 	kCarbonLoopWaitTimeout = 10
 };
 
+namespace {
+float
+getScrollWheelDelta(CGEventRef event,
+                    CGEventField fixedPointField,
+                    CGEventField pointField,
+                    CGEventField lineField)
+{
+	const int64_t fixedPointValue = CGEventGetIntegerValueField(event, fixedPointField);
+	if (fixedPointValue != 0) {
+		return static_cast<float>(fixedPointValue / 65536.0);
+	}
+
+	const int64_t pointValue = CGEventGetIntegerValueField(event, pointField);
+	if (pointValue != 0) {
+		return static_cast<float>(pointValue);
+	}
+
+	return static_cast<float>(CGEventGetIntegerValueField(event, lineField));
+}
+}
+
 // TODO: upgrade deprecated function usage in these functions.
 void setZeroSuppressionInterval();
 void avoidSupression();
@@ -1420,10 +1441,19 @@ OSXScreen::mapMacButtonToBarrier(UInt16 macButton) const
 SInt32
 OSXScreen::mapScrollWheelToBarrier(float x) const
 {
+	if (x == 0.0f) {
+		return 0;
+	}
+
 	// return accelerated scrolling but not exponentially scaled as it is
 	// on the mac.
 	double d = (1.0 + getScrollSpeed()) * x / getScrollSpeedFactor();
-	return static_cast<SInt32>(120.0 * d);
+	SInt32 delta = static_cast<SInt32>(120.0 * d);
+	if (delta == 0) {
+		// Preserve tiny high-resolution scroll input so it can be accumulated downstream.
+		delta = (x > 0.0f) ? 1 : -1;
+	}
+	return delta;
 }
 
 SInt32
@@ -1943,11 +1973,22 @@ OSXScreen::handleCGInputEvent(CGEventTapProxy proxy,
 			return event;
 			break;
 		case kCGEventScrollWheel:
-			screen->onMouseWheel(screen->mapScrollWheelToBarrier(
-								 CGEventGetIntegerValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2) / 65536.0f),
-								 screen->mapScrollWheelToBarrier(
-								 CGEventGetIntegerValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1) / 65536.0f));
+		{
+			const float xDelta = getScrollWheelDelta(
+				event,
+				kCGScrollWheelEventFixedPtDeltaAxis2,
+				kCGScrollWheelEventPointDeltaAxis2,
+				kCGScrollWheelEventDeltaAxis2);
+			const float yDelta = getScrollWheelDelta(
+				event,
+				kCGScrollWheelEventFixedPtDeltaAxis1,
+				kCGScrollWheelEventPointDeltaAxis1,
+				kCGScrollWheelEventDeltaAxis1);
+			screen->onMouseWheel(
+				screen->mapScrollWheelToBarrier(xDelta),
+				screen->mapScrollWheelToBarrier(yDelta));
 			break;
+		}
 		case kCGEventKeyDown:
 		case kCGEventKeyUp:
 		case kCGEventFlagsChanged:
