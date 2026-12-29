@@ -19,6 +19,9 @@
 #pragma once
 
 #include "barrier/App.h"
+#include "net/NetworkAddress.h"
+
+#include <vector>
 
 namespace barrier { class Screen; }
 class Event;
@@ -73,10 +76,19 @@ public:
 
     static ClientApp& instance() { return (ClientApp&)App::instance(); }
 
+    //! Parse a comma- or semicolon-separated list of server addresses
+    static std::vector<NetworkAddress> parseServerAddresses(
+        const String& addressList, int defaultPort);
+
     Client* getClientPtr() { return m_client; }
 
 private:
+    double             advanceServerAddressAndGetRetryDelay();
+
     Client*            m_client;
     barrier::Screen*m_clientScreen;
     NetworkAddress*    m_serverAddress;
+    std::vector<NetworkAddress> m_serverAddresses;
+    std::size_t        m_serverAddressIndex;
+    double             m_retryTime;
 };

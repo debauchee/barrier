@@ -39,18 +39,18 @@ public:
     void connectToHost();
     void disconnectFromHost();
 
-public slots:
+public Q_SLOTS:
     void retryConnect();
 
 private:
     void intToBytes(int value, char* buffer, int size);
 
-private slots:
+private Q_SLOTS:
     void connected();
     void error(QAbstractSocket::SocketError error);
     void handleReadLogLine(const QString& text);
 
-signals:
+Q_SIGNALS:
     void readLogLine(const QString& text);
     void infoMessage(const QString& text);
     void errorMessage(const QString& text);

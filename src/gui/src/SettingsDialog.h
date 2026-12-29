@@ -43,10 +43,11 @@ class SettingsDialog : public QDialog, public Ui::SettingsDialogBase
         AppConfig& m_appConfig;
         BarrierLocale m_Locale;
 
-    private slots:
+    private Q_SLOTS:
         void on_m_pComboLanguage_currentIndexChanged(int index);
         void on_m_pCheckBoxLogToFile_stateChanged(int );
         void on_m_pButtonBrowseLog_clicked();
+        void on_m_pButtonResetWaylandTokens_clicked();
 };
 
 #endif

@@ -153,3 +153,24 @@
 
 /* Define to `unsigned int` if <sys/types.h> does not define. */
 #cmakedefine size_t ${size_t}
+
+/* Define to 1 if libportal has xdp_session_connect_to_eis. */
+#cmakedefine HAVE_LIBPORTAL_SESSION_CONNECT_TO_EIS 1
+
+/* Define to 1 if libportal has xdp_portal_create_remote_desktop_session_full. */
+#cmakedefine HAVE_LIBPORTAL_CREATE_REMOTE_DESKTOP_SESSION_FULL 1
+
+/* Define to 1 if libportal has input capture support. */
+#cmakedefine HAVE_LIBPORTAL_INPUTCAPTURE 1
+
+/* Define to 1 if libportal has XDP_OUTPUT_NONE. */
+#cmakedefine HAVE_LIBPORTAL_OUTPUT_NONE 1
+
+/* Define to 1 if libportal has clipboard support (xdp_session_request_clipboard). */
+#cmakedefine HAVE_LIBPORTAL_CLIPBOARD 1
+
+/* Define to 1 if libportal supports InputCapture v2 restore tokens. */
+#cmakedefine HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE 1
+
+/* Define if libpng is available for Wayland PNG clipboard conversion. */
+#cmakedefine HAVE_LIBPNG 1

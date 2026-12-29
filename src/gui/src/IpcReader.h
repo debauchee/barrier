@@ -33,14 +33,14 @@ public:
     void start();
     void stop();
 
-signals:
+Q_SIGNALS:
     void readLogLine(const QString& text);
 
 private:
     bool readStream(char* buffer, int length);
     int bytesToInt(const char* buffer, int size);
 
-private slots:
+private Q_SLOTS:
     void read();
 
 private:

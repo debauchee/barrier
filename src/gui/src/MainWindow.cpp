@@ -19,11 +19,26 @@
 #include <iostream>
 
 #include "MainWindow.h"
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QPixmap>
+#include <QSignalBlocker>
+#include <QStyleHints>
+#if defined(Q_OS_LINUX)
+#include <signal.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+#endif
+#include <QGuiApplication>
+#include <QTimer>
 
 #include "AboutDialog.h"
 #include "ServerConfigDialog.h"
 #include "SettingsDialog.h"
+#if BARRIER_HAVE_ZEROCONF
 #include "ZeroconfService.h"
+#endif
 #include "DataDownloader.h"
 #include "CommandProcess.h"
 #include "FingerprintAcceptDialog.h"
@@ -45,7 +60,7 @@
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QDesktopServices>
-#include <QDesktopWidget>
+#include <QRegularExpression>
 
 #if defined(Q_OS_MAC)
 #include <ApplicationServices/ApplicationServices.h>
@@ -73,18 +88,44 @@ static const QString barrierConfigSaveFilter(barrierConfigFilter);
 
 static const char* barrierIconFiles[] =
 {
-#if defined(Q_OS_MAC)
     ":/res/icons/32x32/barrier-disconnected-mask.png",
     ":/res/icons/32x32/barrier-disconnected-mask.png",
     ":/res/icons/32x32/barrier-connected-mask.png",
     ":/res/icons/32x32/barrier-transfering-mask.png"
-#else
-    ":/res/icons/16x16/barrier-disconnected.png",
-    ":/res/icons/16x16/barrier-disconnected.png",
-    ":/res/icons/16x16/barrier-connected.png",
-    ":/res/icons/16x16/barrier-transfering.png"
-#endif
 };
+
+#if !defined(Q_OS_MAC)
+static bool isDarkDesktopTheme()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
+    if (scheme == Qt::ColorScheme::Dark) {
+        return true;
+    }
+    if (scheme == Qt::ColorScheme::Light) {
+        return false;
+    }
+#endif
+    return QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+}
+
+static QIcon renderAdaptiveTrayIcon(const QString& maskPath, bool darkTheme)
+{
+    QPixmap mask(maskPath);
+    if (mask.isNull()) {
+        return QIcon(maskPath);
+    }
+    QPixmap tinted(mask.size());
+    tinted.setDevicePixelRatio(mask.devicePixelRatio());
+    tinted.fill(Qt::transparent);
+    QPainter painter(&tinted);
+    painter.drawPixmap(0, 0, mask);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(tinted.rect(), darkTheme ? QColor(240, 240, 240) : QColor(31, 31, 31));
+    painter.end();
+    return QIcon(tinted);
+}
+#endif
 
 static const char* barrierIconNames[] =
 {
@@ -162,6 +203,21 @@ MainWindow::MainWindow(QSettings& settings, AppConfig& appConfig) :
     frame_fingerprint_details->hide();
 
     updateSSLFingerprint();
+    updateSessionStatus();
+
+    connect(toolbutton_copy_fingerprint, &QToolButton::clicked, [this]()
+    {
+        if (m_localFingerprintSha256.isEmpty()) {
+            return;
+        }
+        if (QClipboard* clipboard = QApplication::clipboard()) {
+            clipboard->setText(m_localFingerprintSha256);
+            toolbutton_copy_fingerprint->setText(tr("Copied!"));
+            QTimer::singleShot(1500, this, [this]() {
+                toolbutton_copy_fingerprint->setText(tr("Copy"));
+            });
+        }
+    });
 
     connect(toolbutton_show_fingerprint, &QToolButton::clicked, [this](bool checked)
     {
@@ -188,7 +244,9 @@ MainWindow::~MainWindow()
 
     saveSettings();
 
+#if BARRIER_HAVE_ZEROCONF
     delete m_pZeroconfService;
+#endif
     delete m_DownloadMessageBox;
     delete m_BonjourInstall;
     delete m_pSslCertificate;
@@ -236,6 +294,8 @@ void MainWindow::createTrayIcon()
 
     m_pTrayIconMenu->addAction(m_pActionStartBarrier);
     m_pTrayIconMenu->addAction(m_pActionStopBarrier);
+    m_pTrayIconMenu->addAction(m_pActionReloadBarrier);
+    m_pTrayIconMenu->addAction(m_pActionLockCursor);
     m_pTrayIconMenu->addAction(m_pActionShowLog);
     m_pTrayIconMenu->addSeparator();
 
@@ -295,6 +355,11 @@ void MainWindow::loadSettings()
     m_pLineEditConfigFile->setText(settings().value("configFile", QDir::homePath() + "/" + barrierConfigName).toString());
     m_pGroupClient->setChecked(settings().value("groupClientChecked", true).toBool());
     m_pLineEditHostname->setText(settings().value("serverHostname").toString());
+
+    const QByteArray geometry = settings().value("mainWindowGeometry").toByteArray();
+    if (!geometry.isEmpty()) {
+        restoreGeometry(geometry);
+    }
 }
 
 void MainWindow::initConnections()
@@ -303,8 +368,15 @@ void MainWindow::initConnections()
     connect(m_pActionRestore, SIGNAL(triggered()), this, SLOT(showNormal()));
     connect(m_pActionStartBarrier, SIGNAL(triggered()), this, SLOT(startBarrier()));
     connect(m_pActionStopBarrier, SIGNAL(triggered()), this, SLOT(stopBarrier()));
+    connect(m_pActionReloadBarrier, &QAction::triggered, this, &MainWindow::restartBarrier);
+    connect(m_pActionLockCursor, &QAction::triggered, this, &MainWindow::toggleLockCursor);
     connect(m_pActionShowLog, SIGNAL(triggered()), this, SLOT(showLogWindow()));
     connect(m_pActionQuit, SIGNAL(triggered()), qApp, SLOT(quit()));
+#if !defined(Q_OS_MAC) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
+        setIcon(static_cast<qBarrierState>(m_BarrierState));
+    });
+#endif
 }
 
 void MainWindow::saveSettings()
@@ -316,6 +388,7 @@ void MainWindow::saveSettings()
     settings().setValue("useInternalConfig", m_pRadioInternalConfig->isChecked());
     settings().setValue("groupClientChecked", m_pGroupClient->isChecked());
     settings().setValue("serverHostname", m_pLineEditHostname->text());
+    settings().setValue("mainWindowGeometry", saveGeometry());
 
     settings().sync();
 }
@@ -323,9 +396,12 @@ void MainWindow::saveSettings()
 void MainWindow::setIcon(qBarrierState state)
 {
     if (m_pTrayIcon) {
-        QIcon icon = QIcon::fromTheme(barrierIconNames[state], QIcon(barrierIconFiles[state]));
 #if defined(Q_OS_MAC)
+        QIcon icon = QIcon::fromTheme(barrierIconNames[state], QIcon(barrierIconFiles[state]));
         icon.setIsMask(true);
+#else
+        QIcon fallback = renderAdaptiveTrayIcon(barrierIconFiles[state], isDarkDesktopTheme());
+        QIcon icon = QIcon::fromTheme(barrierIconNames[state], fallback);
 #endif
         m_pTrayIcon->setIcon(icon);
     }
@@ -333,15 +409,16 @@ void MainWindow::setIcon(qBarrierState state)
 
 void MainWindow::trayActivated(QSystemTrayIcon::ActivationReason reason)
 {
-    if (reason == QSystemTrayIcon::DoubleClick)
+    if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
     {
-        if (isVisible())
+        if (isVisible() && !isMinimized())
         {
             hide();
         }
         else
         {
             showNormal();
+            raise();
             activateWindow();
         }
     }
@@ -352,7 +429,7 @@ void MainWindow::logOutput()
     if (m_pBarrier)
     {
         QString text(m_pBarrier->readAllStandardOutput());
-        for (QString line : text.split(QRegExp("\r|\n|\r\n"))) {
+        for (QString line : text.split(QRegularExpression("\r\n|\r|\n"))) {
             if (!line.isEmpty())
             {
                 appendLogRaw(line);
@@ -389,7 +466,7 @@ void MainWindow::appendLogError(const QString& text)
 
 void MainWindow::appendLogRaw(const QString& text)
 {
-    for (QString line : text.split(QRegExp("\r|\n|\r\n"))) {
+    for (QString line : text.split(QRegularExpression("\r\n|\r|\n"))) {
         if (!line.isEmpty()) {
             m_pLogWindow->appendRaw(line);
             updateFromLogLine(line);
@@ -402,6 +479,15 @@ void MainWindow::updateFromLogLine(const QString &line)
     // TODO: this code makes Andrew cry
     checkConnected(line);
     checkFingerprint(line);
+
+    if (line.contains("cursor locked to current screen")) {
+        QSignalBlocker blocker(m_pActionLockCursor);
+        m_pActionLockCursor->setChecked(true);
+    }
+    else if (line.contains("cursor unlocked from current screen")) {
+        QSignalBlocker blocker(m_pActionLockCursor);
+        m_pActionLockCursor->setChecked(false);
+    }
 }
 
 void MainWindow::checkConnected(const QString& line)
@@ -424,23 +510,32 @@ void MainWindow::checkConnected(const QString& line)
             appConfig().saveSettings();
         }
     }
+    else if (line.contains("disconnected from server") ||
+             line.contains("failed to connect to server") ||
+             line.contains("server is dead"))
+    {
+        if (m_ExpectedRunningState == kStarted) {
+            setBarrierState(barrierConnecting);
+        }
+    }
 }
 
 void MainWindow::checkFingerprint(const QString& line)
 {
-    QRegExp fingerprintRegex(".*peer fingerprint \\(SHA1\\): ([A-F0-9:]+) \\(SHA256\\): ([A-F0-9:]+)");
-    if (!fingerprintRegex.exactMatch(line)) {
+    static const QRegularExpression fingerprintRegex("peer fingerprint \\(SHA1\\): ([A-F0-9:]+) \\(SHA256\\): ([A-F0-9:]+)");
+    const auto match = fingerprintRegex.match(line);
+    if (!match.hasMatch()) {
         return;
     }
 
     barrier::FingerprintData fingerprint_sha1 = {
         barrier::fingerprint_type_to_string(barrier::FingerprintType::SHA1),
-        barrier::string::from_hex(fingerprintRegex.cap(1).toStdString())
+        barrier::string::from_hex(match.captured(1).toStdString())
     };
 
     barrier::FingerprintData fingerprint_sha256 = {
         barrier::fingerprint_type_to_string(barrier::FingerprintType::SHA256),
-        barrier::string::from_hex(fingerprintRegex.cap(2).toStdString())
+        barrier::string::from_hex(match.captured(2).toStdString())
     };
 
     bool is_client = barrier_type() == BarrierType::Client;
@@ -517,7 +612,16 @@ void MainWindow::startBarrier()
 
     if (desktopMode)
     {
-        setBarrierProcess(new QProcess(this));
+        QProcess* proc = new QProcess(this);
+#if defined(Q_OS_LINUX)
+        const pid_t parentPid = getpid();
+        proc->setChildProcessModifier([parentPid]() {
+            if (prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && getppid() != parentPid) {
+                _exit(0);
+            }
+        });
+#endif
+        setBarrierProcess(proc);
     }
     else
     {
@@ -593,8 +697,10 @@ void MainWindow::startBarrier()
         barrierProcess()->start(app, args);
         if (!barrierProcess()->waitForStarted())
         {
-            show();
-            QMessageBox::warning(this, tr("Program can not be started"), QString(tr("The executable<br><br>%1<br><br>could not be successfully started, although it does exist. Please check if you have sufficient permissions to run this program.").arg(app)));
+            appendLogError(QString("failed to start executable: %1").arg(app));
+            if (isVisible()) {
+                QMessageBox::warning(this, tr("Program can not be started"), QString(tr("The executable<br><br>%1<br><br>could not be successfully started, although it does exist. Please check if you have sufficient permissions to run this program.").arg(app)));
+            }
             return;
         }
     }
@@ -629,6 +735,13 @@ bool MainWindow::clientArgs(QStringList& args, QString& app)
         args << "--log" << appConfig().logFilenameCmd();
     }
 
+    if (appConfig().clientConnectTimeout() >= 1) {
+        args << "--connect-timeout" << QString::number(appConfig().clientConnectTimeout());
+    }
+    if (appConfig().clientKeepAliveTimeout() >= 3) {
+        args << "--keepalive-timeout" << QString::number(appConfig().clientKeepAliveTimeout());
+    }
+
     // check auto config first, if it is disabled or no server detected,
     // use line edit host name if it is not empty
     if (m_pCheckBoxAutoConfig->isChecked()) {
@@ -646,7 +759,40 @@ bool MainWindow::clientArgs(QStringList& args, QString& app)
         return false;
     }
 
-    args << "[" + m_pLineEditHostname->text() + "]:" + QString::number(appConfig().port());
+    const QString rawInput = m_pLineEditHostname->text();
+    const QString defaultPort = QString::number(appConfig().port());
+    const QStringList rawEntries = rawInput.split(QRegularExpression("[,;]"), Qt::SkipEmptyParts);
+    QStringList formattedAddresses;
+    for (const QString& rawEntry : rawEntries) {
+        const QString entry = rawEntry.trimmed();
+        if (entry.isEmpty()) {
+            continue;
+        }
+        if (entry.startsWith('[')) {
+            if (entry.contains("]:")) {
+                formattedAddresses << entry;
+            }
+            else {
+                formattedAddresses << (entry + ":" + defaultPort);
+            }
+        }
+        else if (entry.count(':') == 1) {
+            formattedAddresses << entry;
+        }
+        else {
+            formattedAddresses << ("[" + entry + "]:" + defaultPort);
+        }
+    }
+
+    if (formattedAddresses.isEmpty()) {
+        if (!m_SuppressEmptyServerWarning) {
+            QMessageBox::warning(this, tr("Hostname is empty"),
+                                 tr("Please fill in a hostname for the barrier client to connect to."));
+        }
+        return false;
+    }
+
+    args << formattedAddresses.join(",");
 
     return true;
 }
@@ -731,6 +877,10 @@ bool MainWindow::serverArgs(QStringList& args, QString& app)
         args << "--disable-client-cert-checking";
     }
 
+    if (appConfig().processMode() == Desktop) {
+        args << "--enable-stdin-control";
+    }
+
     QString configFilename = this->configFilename();
 #if defined(Q_OS_WIN)
     // wrap in quotes in case username contains spaces.
@@ -781,6 +931,7 @@ void MainWindow::stopDesktop()
     if (!barrierProcess()) {
         return;
     }
+    barrierProcess()->closeWriteChannel();
 
     appendLogInfo("stopping barrier desktop process");
 
@@ -824,6 +975,7 @@ void MainWindow::setBarrierState(qBarrierState state)
         connect (m_pButtonToggleStart, SIGNAL(clicked()), m_pActionStopBarrier, SLOT(trigger()));
         m_pButtonToggleStart->setText(tr("&Stop"));
         m_pButtonReload->setEnabled(true);
+        m_pActionReloadBarrier->setEnabled(true);
     }
     else if (state == barrierDisconnected)
     {
@@ -831,6 +983,7 @@ void MainWindow::setBarrierState(qBarrierState state)
         connect (m_pButtonToggleStart, SIGNAL(clicked()), m_pActionStartBarrier, SLOT(trigger()));
         m_pButtonToggleStart->setText(tr("&Start"));
         m_pButtonReload->setEnabled(false);
+        m_pActionReloadBarrier->setEnabled(false);
     }
 
     bool connected = false;
@@ -840,6 +993,15 @@ void MainWindow::setBarrierState(qBarrierState state)
 
     m_pActionStartBarrier->setEnabled(!connected);
     m_pActionStopBarrier->setEnabled(connected);
+
+    const bool canLockCursor = connected
+        && barrier_type() == BarrierType::Server
+        && appConfig().processMode() == Desktop;
+    m_pActionLockCursor->setEnabled(canLockCursor);
+    if (!canLockCursor) {
+        QSignalBlocker blocker(m_pActionLockCursor);
+        m_pActionLockCursor->setChecked(false);
+    }
 
     switch (state)
     {
@@ -976,6 +1138,7 @@ bool MainWindow::event(QEvent* event)
 
 void MainWindow::updateZeroconfService()
 {
+#if BARRIER_HAVE_ZEROCONF
     QMutexLocker locker(&m_UpdateZeroconfMutex);
 
     if (isBonjourRunning()) {
@@ -990,6 +1153,7 @@ void MainWindow::updateZeroconfService()
             }
         }
     }
+#endif
 }
 
 void MainWindow::serverDetected(const QString name)
@@ -1016,6 +1180,8 @@ void MainWindow::updateSSLFingerprint()
     }
 
     toolbutton_show_fingerprint->setEnabled(false);
+    toolbutton_copy_fingerprint->setEnabled(false);
+    m_localFingerprintSha256.clear();
     m_pLabelLocalFingerprint->setText("Disabled");
 
     if (!m_AppConfig->getCryptoEnabled()) {
@@ -1041,7 +1207,9 @@ void MainWindow::updateSSLFingerprint()
         }
 
         if (fingerprint.algorithm == "sha256") {
-            auto fingerprint_str = barrier::format_ssl_fingerprint(fingerprint.data);
+            auto full_fingerprint_str = barrier::format_ssl_fingerprint(fingerprint.data);
+            m_localFingerprintSha256 = QString::fromStdString(full_fingerprint_str);
+            auto fingerprint_str = full_fingerprint_str;
             fingerprint_str.resize(40);
             fingerprint_str += " ...";
 
@@ -1055,6 +1223,34 @@ void MainWindow::updateSSLFingerprint()
     }
 
     toolbutton_show_fingerprint->setEnabled(true);
+    toolbutton_copy_fingerprint->setEnabled(!m_localFingerprintSha256.isEmpty());
+}
+
+void MainWindow::updateSessionStatus()
+{
+    QString backend;
+#if defined(Q_OS_LINUX)
+    const QString platform = QGuiApplication::platformName();
+    if (platform.contains("wayland", Qt::CaseInsensitive) ||
+        qEnvironmentVariable("XDG_SESSION_TYPE").compare("wayland", Qt::CaseInsensitive) == 0) {
+#if WINAPI_LIBEI
+        backend = tr("Wayland (libei)");
+#else
+        backend = tr("Wayland");
+#endif
+    } else {
+        backend = tr("X11");
+    }
+#elif defined(Q_OS_MAC)
+    backend = tr("macOS");
+#elif defined(Q_OS_WIN)
+    backend = tr("Windows");
+#else
+    backend = QGuiApplication::platformName();
+#endif
+
+    const QString tls = m_AppConfig->getCryptoEnabled() ? tr("TLS") : tr("No TLS");
+    m_pLabelSessionBackend->setText(QString("[%1 · %2]").arg(backend, tls));
 }
 
 void MainWindow::on_m_pGroupClient_toggled(bool on)
@@ -1108,6 +1304,7 @@ void MainWindow::on_m_pActionSettings_triggered()
 {
     if (SettingsDialog(this, appConfig()).exec() == QDialog::Accepted)
         updateSSLFingerprint();
+        updateSessionStatus();
 }
 
 void MainWindow::autoAddScreen(const QString name)
@@ -1153,6 +1350,20 @@ void MainWindow::on_m_pButtonReload_clicked()
     restartBarrier();
 }
 
+void MainWindow::toggleLockCursor(bool locked)
+{
+    if (!barrierProcess() || barrierProcess()->state() != QProcess::Running
+        || barrier_type() != BarrierType::Server)
+    {
+        QSignalBlocker blocker(m_pActionLockCursor);
+        m_pActionLockCursor->setChecked(false);
+        return;
+    }
+
+    const QByteArray command = locked ? "lock_cursor on\n" : "lock_cursor off\n";
+    barrierProcess()->write(command);
+}
+
 #if defined(Q_OS_WIN)
 bool MainWindow::isServiceRunning(QString name)
 {
@@ -1164,22 +1375,26 @@ bool MainWindow::isServiceRunning(QString name)
         return false;
     }
 
-    auto array = name.toLocal8Bit();
-    SC_HANDLE hService = OpenService(hSCManager, array.data(), SERVICE_QUERY_STATUS);
+    SC_HANDLE hService = OpenServiceW(
+        hSCManager, reinterpret_cast<LPCWSTR>(name.utf16()), SERVICE_QUERY_STATUS);
 
     if (hService == NULL) {
         appendLogDebug("failed to open service: " + name);
+        CloseServiceHandle(hSCManager);
         return false;
     }
 
     SERVICE_STATUS status;
+    bool running = false;
     if (QueryServiceStatus(hService, &status)) {
         if (status.dwCurrentState == SERVICE_RUNNING) {
-            return true;
+            running = true;
         }
     }
 
-    return false;
+    CloseServiceHandle(hService);
+    CloseServiceHandle(hSCManager);
+    return running;
 }
 #else
 bool MainWindow::isServiceRunning()
@@ -1233,7 +1448,7 @@ void MainWindow::downloadBonjour()
         m_DownloadMessageBox->setWindowTitle("Barrier");
         m_DownloadMessageBox->setIcon(QMessageBox::Information);
         m_DownloadMessageBox->setText("Installing Bonjour, please wait...");
-        m_DownloadMessageBox->setStandardButtons(0);
+        m_DownloadMessageBox->setStandardButtons(QMessageBox::NoButton);
         m_pCancelButton = m_DownloadMessageBox->addButton(
             tr("Cancel"), QMessageBox::RejectRole);
     }

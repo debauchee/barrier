@@ -176,7 +176,14 @@
         </widget>
        </item>
        <item row="2" column="1">
-        <widget class="QLineEdit" name="m_pLineEditHostname"/>
+        <widget class="QLineEdit" name="m_pLineEditHostname">
+         <property name="toolTip">
+          <string>Server IP or hostname. Separate fallback addresses with commas (e.g. 192.168.1.10, 100.64.0.5).</string>
+         </property>
+         <property name="placeholderText">
+          <string>e.g. 192.168.1.10, 100.64.0.5</string>
+         </property>
+        </widget>
        </item>
        <item row="3" column="0">
         <widget class="QCheckBox" name="m_pCheckBoxAutoConfig">
@@ -226,6 +233,19 @@
         </property>
         <property name="textFormat">
          <enum>Qt::PlainText</enum>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="toolbutton_copy_fingerprint">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="toolTip">
+         <string>Copy full SHA-256 fingerprint to clipboard</string>
+        </property>
+        <property name="text">
+         <string>Copy</string>
         </property>
        </widget>
       </item>
@@ -331,6 +351,13 @@
        </widget>
       </item>
       <item>
+       <widget class="QLabel" name="m_pLabelSessionBackend">
+        <property name="text">
+         <string/>
+        </property>
+       </widget>
+      </item>
+      <item>
        <spacer name="spacer">
         <property name="orientation">
          <enum>Qt::Horizontal</enum>
@@ -406,6 +433,31 @@
    </property>
    <property name="shortcut">
     <string notr="true">Ctrl+T</string>
+   </property>
+  </action>
+  <action name="m_pActionReloadBarrier">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Re&amp;load</string>
+   </property>
+   <property name="statusTip">
+    <string>Reload Barrier</string>
+   </property>
+  </action>
+  <action name="m_pActionLockCursor">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Lock &amp;Cursor to Screen</string>
+   </property>
+   <property name="statusTip">
+    <string>Lock or unlock cursor to the current screen</string>
    </property>
   </action>
   <action name="m_pActionMinimize">

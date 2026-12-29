@@ -324,6 +324,20 @@ private:
     Event::Type        m_stopRetry;
 };
 
+class EiScreenEvents : public EventTypes {
+public:
+    EiScreenEvents() :
+        m_connectedToEis(Event::kUnknown),
+        m_sessionClosed(Event::kUnknown) { }
+
+    Event::Type connectedToEis();
+    Event::Type sessionClosed();
+
+private:
+    Event::Type m_connectedToEis;
+    Event::Type m_sessionClosed;
+};
+
 class OSXScreenEvents : public EventTypes {
 public:
     OSXScreenEvents() :

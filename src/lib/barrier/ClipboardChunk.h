@@ -53,6 +53,8 @@ public:
 
     static void            send(barrier::IStream* stream, void* data);
 
+    static constexpr size_t kMaxClipboardSize = 128u * 1024u * 1024u; // 128 MiB
+
     static size_t        getExpectedSize() { return s_expectedSize; }
 
 private:

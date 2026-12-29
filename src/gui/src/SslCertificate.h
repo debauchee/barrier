@@ -28,10 +28,10 @@ class SslCertificate : public QObject
 public:
     explicit SslCertificate(QObject *parent = 0);
 
-public slots:
+public Q_SLOTS:
     void generateCertificate();
 
-signals:
+Q_SIGNALS:
     void error(QString e);
     void info(QString i);
     void generateFinished();

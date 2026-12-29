@@ -147,7 +147,8 @@ void AppConfig::loadSettings()
     m_LogToFile = settings().value("logToFile", false).toBool();
     m_LogFilename = settings().value("logFilename", barrierLogDir() + "barrier.log").toString();
     m_WizardLastRun = settings().value("wizardLastRun", 0).toInt();
-    m_Language = settings().value("language", QLocale::system().name()).toString();
+    m_Language = settings().value("language", QLocale::system().name().replace('_', '-')).toString();
+    m_Language.replace('_', '-');
     m_StartedBefore = settings().value("startedBefore", false).toBool();
     m_AutoConfig = settings().value("autoConfig", true).toBool();
     QVariant elevateMode = settings().value("elevateModeEnum");
@@ -163,6 +164,14 @@ void AppConfig::loadSettings()
     m_AutoHide = settings().value("autoHide", false).toBool();
     m_AutoStart = settings().value("autoStart", false).toBool();
     m_MinimizeToTray = settings().value("minimizeToTray", false).toBool();
+    m_ClientConnectTimeout = settings().value("clientConnectTimeout", 5).toInt();
+    if (m_ClientConnectTimeout < 1 || m_ClientConnectTimeout > 60) {
+        m_ClientConnectTimeout = 5;
+    }
+    m_ClientKeepAliveTimeout = settings().value("clientKeepAliveTimeout", 0).toInt();
+    if (m_ClientKeepAliveTimeout < 0 || m_ClientKeepAliveTimeout > 300) {
+        m_ClientKeepAliveTimeout = 0;
+    }
 }
 
 void AppConfig::saveSettings()
@@ -187,6 +196,8 @@ void AppConfig::saveSettings()
     settings().setValue("autoHide", m_AutoHide);
     settings().setValue("autoStart", m_AutoStart);
     settings().setValue("minimizeToTray", m_MinimizeToTray);
+    settings().setValue("clientConnectTimeout", m_ClientConnectTimeout);
+    settings().setValue("clientKeepAliveTimeout", m_ClientKeepAliveTimeout);
     settings().sync();
 }
 
@@ -243,3 +254,11 @@ bool AppConfig::getAutoStart() { return m_AutoStart; }
 void AppConfig::setMinimizeToTray(bool b) { m_MinimizeToTray = b; }
 
 bool AppConfig::getMinimizeToTray() { return m_MinimizeToTray; }
+
+void AppConfig::setClientConnectTimeout(int seconds) { m_ClientConnectTimeout = seconds; }
+
+int AppConfig::clientConnectTimeout() const { return m_ClientConnectTimeout; }
+
+void AppConfig::setClientKeepAliveTimeout(int seconds) { m_ClientKeepAliveTimeout = seconds; }
+
+int AppConfig::clientKeepAliveTimeout() const { return m_ClientKeepAliveTimeout; }

@@ -64,3 +64,16 @@ TEST(ServerArgsParsingTests, parseServerArgs_configArg_setConfigFile)
 
     EXPECT_EQ("mock_configFile", serverArgs.m_configFile);
 }
+
+TEST(ServerArgsParsingTests, parseServerArgs_enableStdinControl_setsFlag)
+{
+    NiceMock<MockArgParser> argParser;
+    ON_CALL(argParser, parseGenericArgs(_, _, _)).WillByDefault(Invoke(server_stubParseGenericArgs));
+    ON_CALL(argParser, checkUnexpectedArgs()).WillByDefault(Invoke(server_stubCheckUnexpectedArgs));
+    ServerArgs serverArgs;
+    EXPECT_FALSE(serverArgs.m_enableStdinControl);
+
+    const char* cmd[] = { "stub", "--enable-stdin-control" };
+    EXPECT_TRUE(argParser.parseServerArgs(serverArgs, 2, cmd));
+    EXPECT_TRUE(serverArgs.m_enableStdinControl);
+}

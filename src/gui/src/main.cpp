@@ -27,6 +27,10 @@
 
 #include <QtCore>
 #include <QtGui>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QSettings>
 #include <QMessageBox>
 
@@ -73,6 +77,22 @@ int main(int argc, char* argv[])
 
 	QBarrierApplication app(argc, argv);
 
+	// Single-instance guard: activate existing Barrier GUI window instead of spawning duplicates
+	const QByteArray instanceSeed = (qEnvironmentVariable("USER") + "|" +
+		qEnvironmentVariable("USERNAME") + "|" + QDir::homePath()).toUtf8();
+	const QString singleInstanceKey = "barrier-gui-" +
+		QString::fromLatin1(QCryptographicHash::hash(instanceSeed, QCryptographicHash::Sha256).toHex().left(16));
+	{
+		QLocalSocket probe;
+		probe.connectToServer(singleInstanceKey);
+		if (probe.waitForConnected(200)) {
+			probe.write("SHOW\n");
+			probe.waitForBytesWritten(500);
+			probe.disconnectFromServer();
+			return 0;
+		}
+	}
+
 #if defined(Q_OS_MAC)
 	if (app.applicationDirPath().startsWith("/Volumes/")) {
         // macOS preferences track applications allowed assistive access by path
@@ -97,11 +117,13 @@ int main(int argc, char* argv[])
 
 	QApplication::setQuitOnLastWindowClosed(false);
 
+#if !WINAPI_LIBEI
     if (QGuiApplication::platformName() == "wayland") {
         QMessageBox::warning(
         NULL, "Barrier",
         "You are using wayland session, which is currently not fully supported by Barrier.");
     }
+#endif
 
 	QSettings settings;
 	AppConfig appConfig (&settings);
@@ -116,6 +138,23 @@ int main(int argc, char* argv[])
 	app.switchTranslator(appConfig.language());
 
 	MainWindow mainWindow(settings, appConfig);
+
+	QLocalServer singleInstanceServer;
+	QLocalServer::removeServer(singleInstanceKey);
+	if (singleInstanceServer.listen(singleInstanceKey)) {
+		QObject::connect(&singleInstanceServer, &QLocalServer::newConnection, &mainWindow, [&]() {
+			while (QLocalSocket* client = singleInstanceServer.nextPendingConnection()) {
+				client->waitForReadyRead(200);
+				client->readAll();
+				client->close();
+				client->deleteLater();
+				mainWindow.showNormal();
+				mainWindow.raise();
+				mainWindow.activateWindow();
+			}
+		});
+	}
+
 	SetupWizard setupWizard(mainWindow, true);
 
 	if (appConfig.wizardShouldRun())

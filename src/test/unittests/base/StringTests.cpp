@@ -16,6 +16,7 @@
  */
 
 #include "base/String.h"
+#include <cstdint>
 
 #include "test/global/gtest.h"
 

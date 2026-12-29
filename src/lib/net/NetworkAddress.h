@@ -21,6 +21,8 @@
 #include "base/EventTypes.h"
 #include "arch/IArchNetwork.h"
 
+#include <vector>
+
 //! Network address type
 /*!
 This class represents a network address.
@@ -109,6 +111,10 @@ public:
     Returns the hostname passed to the c'tor sans any port suffix.
     */
     std::string getHostname() const;
+
+    //! Parse a comma- or semicolon-separated list of server addresses
+    static std::vector<NetworkAddress> parseAddressList(
+        const std::string& addressList, int defaultPort);
 
     //@}
 

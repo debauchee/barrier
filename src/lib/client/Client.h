@@ -119,6 +119,9 @@ public:
     */
     NetworkAddress        getServerAddress() const;
 
+    //! Update target server address for subsequent connection attempts
+    void                setServerAddress(const NetworkAddress& address);
+
     //! Return true if received file size is valid
     bool                isReceivedFileSizeValid();
 

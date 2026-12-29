@@ -27,28 +27,48 @@ DropHelper::writeToDir(const String& destination, DragFileList& fileList, String
 {
     LOG((CLOG_DEBUG "dropping file, files=%i target=%s", fileList.size(), destination.c_str()));
 
-    if (!destination.empty() && fileList.size() > 0) {
-        std::fstream file;
-        String dropTarget = destination;
-#ifdef SYSAPI_WIN32
-        dropTarget.append("\\");
-#else
-        dropTarget.append("/");
-#endif
-        dropTarget.append(fileList.at(0).getFilename());
-        barrier::open_utf8_path(file, dropTarget, std::ios::out | std::ios::binary);
-        if (!file.is_open()) {
-            LOG((CLOG_ERR "drop file failed: can not open %s", dropTarget.c_str()));
-        }
-
-        file.write(data.c_str(), data.size());
-        file.close();
-
-        LOG((CLOG_INFO "dropped file \"%s\" in \"%s\"", fileList.at(0).getFilename().c_str(), destination.c_str()));
-
-        fileList.clear();
-    }
-    else {
+    if (destination.empty() || fileList.empty()) {
         LOG((CLOG_ERR "drop file failed: drop target is empty"));
+        return;
     }
+
+    const String& rawFilename = fileList.at(0).getFilename();
+    if (rawFilename.empty() || rawFilename == "." || rawFilename == ".." ||
+        rawFilename.find('/') != String::npos ||
+        rawFilename.find('\\') != String::npos ||
+        rawFilename.find(':') != String::npos ||
+        rawFilename.find('\0') != String::npos) {
+        LOG((CLOG_ERR "drop file rejected: unsafe filename \"%s\"", rawFilename.c_str()));
+        fileList.clear();
+        return;
+    }
+
+    const barrier::fs::path baseDir = barrier::fs::u8path(destination).lexically_normal();
+    const barrier::fs::path filePart = barrier::fs::u8path(rawFilename);
+    if (filePart.has_parent_path() || filePart.has_root_path()) {
+        LOG((CLOG_ERR "drop file rejected: path traversal attempt \"%s\"", rawFilename.c_str()));
+        fileList.clear();
+        return;
+    }
+
+    const barrier::fs::path dropTarget = (baseDir / filePart).lexically_normal();
+    if (dropTarget.parent_path() != baseDir) {
+        LOG((CLOG_ERR "drop file rejected: target escapes destination directory"));
+        fileList.clear();
+        return;
+    }
+
+    std::fstream file;
+    barrier::open_utf8_path(file, dropTarget, std::ios::out | std::ios::binary);
+    if (!file.is_open()) {
+        LOG((CLOG_ERR "drop file failed: can not open %s", dropTarget.u8string().c_str()));
+        fileList.clear();
+        return;
+    }
+
+    file.write(data.c_str(), data.size());
+    file.close();
+
+    LOG((CLOG_INFO "dropped file \"%s\" in \"%s\"", rawFilename.c_str(), destination.c_str()));
+    fileList.clear();
 }

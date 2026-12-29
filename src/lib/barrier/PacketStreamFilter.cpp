@@ -162,7 +162,7 @@ PacketStreamFilter::readMore()
     bool wasReady = isReadyNoLock();
 
     // read more data
-    char buffer[4096];
+    char buffer[32768];
     UInt32 n = getStream()->read(buffer, sizeof(buffer));
     while (n > 0) {
         m_buffer.write(buffer, n);

@@ -16,6 +16,7 @@
  */
 
 #include "arch/Arch.h"
+#include <cstdint>
 #include "base/String.h"
 #include "common/common.h"
 #include "common/stdvector.h"

@@ -61,12 +61,12 @@ void ZeroconfRegister::registerService(const ZeroconfRecord& record,
         0, bigEndianPort, 0, 0, registerService, this);
 
     if (err != kDNSServiceErr_NoError) {
-        emit error(err);
+        Q_EMIT error(err);
     }
     else {
         int sockfd = DNSServiceRefSockFD(m_DnsServiceRef);
         if (sockfd == -1) {
-            emit error(kDNSServiceErr_Invalid);
+            Q_EMIT error(kDNSServiceErr_Invalid);
         }
         else {
             m_pSocket = new QSocketNotifier(sockfd, QSocketNotifier::Read, this);
@@ -79,7 +79,7 @@ void ZeroconfRegister::socketReadyRead()
 {
     DNSServiceErrorType err = DNSServiceProcessResult(m_DnsServiceRef);
     if (err != kDNSServiceErr_NoError) {
-        emit error(err);
+        Q_EMIT error(err);
     }
 }
 
@@ -89,6 +89,6 @@ void ZeroconfRegister::registerService(DNSServiceRef, DNSServiceFlags,
 {
     ZeroconfRegister* serviceRegister = static_cast<ZeroconfRegister*>(data);
     if (errorCode != kDNSServiceErr_NoError) {
-        emit serviceRegister->error(errorCode);
+        Q_EMIT serviceRegister->error(errorCode);
     }
 }

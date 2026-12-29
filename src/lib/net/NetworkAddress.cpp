@@ -209,3 +209,34 @@ NetworkAddress::checkPort()
         throw XSocketAddress(XSocketAddress::kBadPort, m_hostname, m_port);
     }
 }
+
+std::vector<NetworkAddress>
+NetworkAddress::parseAddressList(const std::string& addressList, int defaultPort)
+{
+    std::vector<NetworkAddress> addresses;
+    std::size_t start = 0;
+    while (start <= addressList.size()) {
+        std::size_t end = addressList.find_first_of(",;", start);
+        if (end == std::string::npos) {
+            end = addressList.size();
+        }
+        std::string token = addressList.substr(start, end - start);
+        const std::size_t first = token.find_first_not_of(" \t\r\n");
+        if (first != std::string::npos) {
+            const std::size_t last = token.find_last_not_of(" \t\r\n");
+            token = token.substr(first, last - first + 1);
+            if (!token.empty()) {
+                addresses.emplace_back(token, defaultPort);
+            }
+        }
+        if (end == addressList.size()) {
+            break;
+        }
+        start = end + 1;
+    }
+
+    if (addresses.empty()) {
+        addresses.emplace_back(addressList, defaultPort);
+    }
+    return addresses;
+}

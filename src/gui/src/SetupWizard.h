@@ -48,6 +48,6 @@ private:
     bool m_StartMain;
     BarrierLocale m_Locale;
 
-private slots:
+private Q_SLOTS:
     void on_m_pComboLanguage_currentIndexChanged(int index);
 };

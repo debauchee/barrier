@@ -53,6 +53,10 @@
 #elif WINAPI_CARBON
 #include "platform/OSXScreen.h"
 #endif
+#if WINAPI_LIBEI
+#include "platform/EiScreen.h"
+#include <cstdlib>
+#endif
 
 #if defined(__APPLE__)
 #include "platform/OSXDragSimulator.h"
@@ -62,6 +66,7 @@
 #include <stdio.h>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 //
 // ServerApp
@@ -613,6 +618,12 @@ ServerApp::createScreen()
     return new barrier::Screen(new MSWindowsScreen(
         true, args().m_noHooks, args().m_stopOnDeskSwitch, m_events), m_events);
 #elif WINAPI_XWINDOWS
+#if WINAPI_LIBEI
+    const bool wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+    if (args().m_useEi || (wayland && args().m_display == nullptr)) {
+        return new barrier::Screen(new EiScreen(true, m_events, args().m_usePortal), m_events);
+    }
+#endif
     return new barrier::Screen(new XWindowsScreen(
         new XWindowsImpl(),
         args().m_display, true, args().m_disableXInitThreads, 0, m_events), m_events);
@@ -791,6 +802,15 @@ ServerApp::mainLoop()
         m_events->getSystemTarget(),
         new TMethodEventJob<ServerApp>(this, &ServerApp::resetServer));
 
+    // handle cursor lock control commands posted from GUI stdin channel
+    m_events->adoptHandler(m_events->forServer().lockCursorToScreen(),
+        m_events->getSystemTarget(),
+        new TMethodEventJob<ServerApp>(this, &ServerApp::handleLockCursorControl));
+
+    if (args().m_enableStdinControl) {
+        startStdinControlThread();
+    }
+
     // run event loop.  if startServer() failed we're supposed to retry
     // later.  the timer installed by startServer() will take care of
     // that.
@@ -814,6 +834,8 @@ ServerApp::mainLoop()
 
     // close down
     LOG((CLOG_DEBUG1 "stopping server"));
+    m_events->removeHandler(m_events->forServer().lockCursorToScreen(),
+        m_events->getSystemTarget());
     m_events->removeHandler(m_events->forServerApp().forceReconnect(),
         m_events->getSystemTarget());
     m_events->removeHandler(m_events->forServerApp().reloadConfig(),
@@ -835,6 +857,49 @@ void ServerApp::resetServer(const Event&, void*)
     stopServer();
     cleanupServer();
     startServer();
+}
+
+void ServerApp::handleLockCursorControl(const Event& event, void*)
+{
+    if (m_server == NULL) {
+        return;
+    }
+    auto* info = static_cast<Server::LockCursorToScreenInfo*>(event.getData());
+    if (info == NULL) {
+        return;
+    }
+    m_server->lockCursorToScreen(info->m_state);
+}
+
+void ServerApp::startStdinControlThread()
+{
+    IEventQueue* events = m_events;
+    std::thread([events]() {
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ' || line.back() == '\t')) {
+                line.pop_back();
+            }
+            if (line == "lock_cursor on") {
+                events->addEvent(Event(
+                    events->forServer().lockCursorToScreen(),
+                    events->getSystemTarget(),
+                    Server::LockCursorToScreenInfo::alloc(Server::LockCursorToScreenInfo::kOn)));
+            }
+            else if (line == "lock_cursor off") {
+                events->addEvent(Event(
+                    events->forServer().lockCursorToScreen(),
+                    events->getSystemTarget(),
+                    Server::LockCursorToScreenInfo::alloc(Server::LockCursorToScreenInfo::kOff)));
+            }
+            else if (line == "lock_cursor toggle") {
+                events->addEvent(Event(
+                    events->forServer().lockCursorToScreen(),
+                    events->getSystemTarget(),
+                    Server::LockCursorToScreenInfo::alloc(Server::LockCursorToScreenInfo::kToggle)));
+            }
+        }
+    }).detach();
 }
 
 int

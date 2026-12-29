@@ -44,18 +44,26 @@
 */
 
 #include "SecureUtils.h"
+#include <cstdint>
 #include "base/String.h"
 #include "base/finally.h"
 #include "io/filesystem.h"
 
+#include <openssl/bn.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/rand.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
-#include <openssl/pem.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#if !SYSAPI_WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #if SYSAPI_WIN32
 // Windows builds require a shim that makes it possible to link to different
@@ -160,17 +168,27 @@ void generate_pem_self_signed_cert(const std::string& path)
 {
     auto expiration_days = 365;
 
-    auto* private_key = EVP_PKEY_new();
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    auto* private_key = EVP_RSA_gen(2048);
     if (!private_key) {
-        throw std::runtime_error("Could not allocate private key for certificate");
-    }
-    auto private_key_free = finally([private_key](){ EVP_PKEY_free(private_key); });
-
-    auto* rsa = RSA_generate_key(2048, RSA_F4, nullptr, nullptr);
-    if (!rsa) {
         throw std::runtime_error("Failed to generate RSA key");
     }
-    EVP_PKEY_assign_RSA(private_key, rsa);
+    auto private_key_free = finally([private_key](){ EVP_PKEY_free(private_key); });
+#else
+    EVP_PKEY_CTX* keygen_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
+    if (!keygen_ctx) {
+        throw std::runtime_error("Could not allocate keygen context");
+    }
+    auto ctx_free = finally([keygen_ctx](){ EVP_PKEY_CTX_free(keygen_ctx); });
+
+    EVP_PKEY* private_key = nullptr;
+    if (EVP_PKEY_keygen_init(keygen_ctx) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(keygen_ctx, 2048) <= 0 ||
+        EVP_PKEY_keygen(keygen_ctx, &private_key) <= 0 || !private_key) {
+        throw std::runtime_error("Failed to generate RSA key");
+    }
+    auto private_key_free = finally([private_key](){ EVP_PKEY_free(private_key); });
+#endif
 
     auto* cert = X509_new();
     if (!cert) {
@@ -178,7 +196,22 @@ void generate_pem_self_signed_cert(const std::string& path)
     }
     auto cert_free = finally([cert]() { X509_free(cert); });
 
-    ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
+    // Generate a random 63-bit positive serial number
+    unsigned char serial_bytes[8];
+    if (RAND_bytes(serial_bytes, sizeof(serial_bytes)) != 1) {
+        throw std::runtime_error("Failed to generate random certificate serial number");
+    }
+    serial_bytes[0] &= 0x7F; // ensure positive ASN.1 INTEGER
+    serial_bytes[7] |= 0x01; // ensure non-zero
+    BIGNUM* bn = BN_bin2bn(serial_bytes, sizeof(serial_bytes), nullptr);
+    if (!bn) {
+        throw std::runtime_error("Failed to allocate BIGNUM for certificate serial");
+    }
+    auto bn_free = finally([bn]() { BN_free(bn); });
+    if (!BN_to_ASN1_INTEGER(bn, X509_get_serialNumber(cert))) {
+        throw std::runtime_error("Failed to set certificate serial number");
+    }
+
     X509_gmtime_adj(X509_get_notBefore(cert), 0);
     X509_gmtime_adj(X509_get_notAfter(cert), expiration_days * 24 * 3600);
     X509_set_pubkey(cert, private_key);
@@ -188,16 +221,63 @@ void generate_pem_self_signed_cert(const std::string& path)
                                reinterpret_cast<const unsigned char *>("Barrier"), -1, -1, 0);
     X509_set_issuer_name(cert, name);
 
-    X509_sign(cert, private_key, EVP_sha256());
+    if (X509_sign(cert, private_key, EVP_sha256()) == 0) {
+        throw std::runtime_error("Failed to sign self-signed certificate");
+    }
 
+#if !SYSAPI_WIN32
+    // Write atomically with owner-only (0600) permissions since the PEM contains the private key
+    const std::string tmp_path = path + ".tmp." + std::to_string(static_cast<long>(::getpid()));
+    int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = ::open(tmp_path.c_str(), flags, static_cast<mode_t>(0600));
+    if (fd < 0) {
+        throw std::runtime_error("Could not open temporary certificate output path");
+    }
+    if (::fchmod(fd, static_cast<mode_t>(0600)) != 0) {
+        ::close(fd);
+        ::unlink(tmp_path.c_str());
+        throw std::runtime_error("Could not set 0600 permissions on certificate file");
+    }
+    FILE* fp = ::fdopen(fd, "w");
+    if (!fp) {
+        ::close(fd);
+        ::unlink(tmp_path.c_str());
+        throw std::runtime_error("Could not create FILE stream for certificate output path");
+    }
+
+    bool write_ok =
+        (PEM_write_PrivateKey(fp, private_key, nullptr, nullptr, 0, nullptr, nullptr) == 1) &&
+        (PEM_write_X509(fp, cert) == 1) &&
+        (std::fflush(fp) == 0);
+    if (write_ok) {
+        ::fsync(fileno(fp));
+    }
+    if (std::fclose(fp) != 0) {
+        write_ok = false;
+    }
+    if (!write_ok) {
+        ::unlink(tmp_path.c_str());
+        throw std::runtime_error("Failed to write certificate and private key");
+    }
+    if (::rename(tmp_path.c_str(), path.c_str()) != 0) {
+        ::unlink(tmp_path.c_str());
+        throw std::runtime_error("Failed to atomically move certificate into place");
+    }
+#else
     auto fp = fopen_utf8_path(path.c_str(), "w");
     if (!fp) {
         throw std::runtime_error("Could not open certificate output path");
     }
     auto file_close = finally([fp]() { std::fclose(fp); });
 
-    PEM_write_PrivateKey(fp, private_key, nullptr, nullptr, 0, nullptr, nullptr);
-    PEM_write_X509(fp, cert);
+    if (PEM_write_PrivateKey(fp, private_key, nullptr, nullptr, 0, nullptr, nullptr) != 1 ||
+        PEM_write_X509(fp, cert) != 1) {
+        throw std::runtime_error("Failed to write certificate and private key");
+    }
+#endif
 }
 
 /*

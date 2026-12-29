@@ -58,6 +58,7 @@ public:
 
     // sending dragging information to server
     void                sendDragInfo(UInt32 fileCount, const char* info, size_t size);
+    void                setKeepAliveTimeoutOverride(double timeoutSeconds);
 
 #ifdef BARRIER_TEST_ENV
     void                handleDataForTest() { handleData(Event(), NULL); }
@@ -125,6 +126,7 @@ private:
     KeyModifierID        m_modifierTranslationTable[kKeyModifierIDLast];
 
     double                m_keepAliveAlarm;
+    double                m_keepAliveTimeoutOverride;
     EventQueueTimer*    m_keepAliveAlarmTimer;
 
     MessageParser        m_parser;

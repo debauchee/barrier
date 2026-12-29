@@ -163,7 +163,7 @@ void doHotkeyLoadSaveTest(const TestHotKey& test_hotkey)
 
     Hotkey hotkey_before, hotkey_after;
     {
-        QSettings settings(filename, QSettings::NativeFormat);
+        QSettings settings(filename, QSettings::IniFormat);
 
         hotkey_before = createHotkey(test_hotkey);
 
@@ -172,7 +172,7 @@ void doHotkeyLoadSaveTest(const TestHotKey& test_hotkey)
         settings.endGroup();
     }
     {
-        QSettings settings(filename, QSettings::NativeFormat);
+        QSettings settings(filename, QSettings::IniFormat);
 
         settings.beginGroup("test");
         hotkey_after.loadSettings(settings);

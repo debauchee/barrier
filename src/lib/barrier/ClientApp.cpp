@@ -47,6 +47,10 @@
 #elif WINAPI_CARBON
 #include "platform/OSXScreen.h"
 #endif
+#if WINAPI_LIBEI
+#include "platform/EiScreen.h"
+#include <cstdlib>
+#endif
 
 #if defined(__APPLE__)
 #include "platform/OSXDragSimulator.h"
@@ -62,8 +66,16 @@ ClientApp::ClientApp(IEventQueue* events, CreateTaskBarReceiverFunc createTaskBa
     App(events, createTaskBarReceiver, new ClientArgs()),
     m_client(NULL),
     m_clientScreen(NULL),
-    m_serverAddress(NULL)
+    m_serverAddress(NULL),
+    m_serverAddressIndex(0),
+    m_retryTime(0.0)
 {
+}
+
+std::vector<NetworkAddress>
+ClientApp::parseServerAddresses(const String& addressList, int defaultPort)
+{
+    return NetworkAddress::parseAddressList(addressList, defaultPort);
 }
 
 ClientApp::~ClientApp()
@@ -80,22 +92,47 @@ ClientApp::parseArgs(int argc, const char* const* argv)
         m_bye(kExitArgs);
     }
     else {
-        // save server address
+        // save server address(es)
         if (!args().m_barrierAddress.empty()) {
             try {
-                *m_serverAddress = NetworkAddress(args().m_barrierAddress, kDefaultPort);
-                m_serverAddress->resolve();
+                m_serverAddresses = parseServerAddresses(args().m_barrierAddress, kDefaultPort);
+                m_serverAddressIndex = 0;
             }
             catch (XSocketAddress& e) {
-                // allow an address that we can't look up if we're restartable.
-                // we'll try to resolve the address each time we connect to the
-                // server.  a bad port will never get better.  patch by Brent
-                // Priddy.
-                if (!args().m_restartable || e.getError() == XSocketAddress::kBadPort) {
-                    LOG((CLOG_PRINT "%s: %s" BYE,
-                        args().m_exename.c_str(), e.what(), args().m_exename.c_str()));
-                    m_bye(kExitFailed);
+                LOG((CLOG_PRINT "%s: %s" BYE,
+                    args().m_exename.c_str(), e.what(), args().m_exename.c_str()));
+                m_bye(kExitFailed);
+                return;
+            }
+
+            bool anyResolved = false;
+            String lastResolveError;
+            for (auto& addr : m_serverAddresses) {
+                try {
+                    addr.resolve();
+                    anyResolved = true;
                 }
+                catch (XSocketAddress& e) {
+                    if (e.getError() == XSocketAddress::kBadPort) {
+                        LOG((CLOG_PRINT "%s: %s" BYE,
+                            args().m_exename.c_str(), e.what(), args().m_exename.c_str()));
+                        m_bye(kExitFailed);
+                        return;
+                    }
+                    lastResolveError = e.what();
+                }
+            }
+
+            if (!anyResolved && !args().m_restartable) {
+                LOG((CLOG_PRINT "%s: %s" BYE,
+                    args().m_exename.c_str(), lastResolveError.c_str(), args().m_exename.c_str()));
+                m_bye(kExitFailed);
+                return;
+            }
+
+            *m_serverAddress = m_serverAddresses[m_serverAddressIndex];
+            if (m_serverAddresses.size() > 1) {
+                LOG((CLOG_NOTE "configured %zu fallback server addresses", m_serverAddresses.size()));
             }
         }
     }
@@ -125,11 +162,16 @@ ClientApp::help()
            << HELP_COMMON_INFO_1 << WINAPI_INFO << HELP_SYS_INFO
            << "      --yscroll <delta>    defines the vertical scrolling delta, which is\n"
            << "                           120 by default.\n"
+           << "      --connect-timeout <sec>  connection handshake timeout in seconds (1..60,\n"
+           << "                           default 5).\n"
+           << "      --keepalive-timeout <sec> override server keepalive dead-peer timeout in\n"
+           << "                           seconds (3..300).\n"
            << HELP_COMMON_INFO_2
            << "\n"
            << "Default options are marked with a *\n"
            << "\n"
-           << "The server address is of the form: [<hostname>][:<port>]. The hostname\n"
+           << "The server address is of the form: [<hostname>][:<port>]. Multiple\n"
+           << "fallback addresses can be separated by commas or semicolons. The hostname\n"
            << "must be the address or hostname of the server. Placing brackets around\n"
            << "an IPv6 address is required when also specifying a port number and \n"
            << "optional otherwise. The default port number is " << kDefaultPort << ".\n";
@@ -164,6 +206,12 @@ ClientApp::createScreen()
     return new barrier::Screen(new MSWindowsScreen(
         false, args().m_noHooks, args().m_stopOnDeskSwitch, m_events), m_events);
 #elif WINAPI_XWINDOWS
+#if WINAPI_LIBEI
+    const bool wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+    if (args().m_useEi || (wayland && args().m_display == nullptr)) {
+        return new barrier::Screen(new EiScreen(false, m_events, args().m_usePortal), m_events);
+    }
+#endif
     return new barrier::Screen(new XWindowsScreen(
         new XWindowsImpl(),
         args().m_display, false, args().m_disableXInitThreads,
@@ -193,31 +241,27 @@ ClientApp::updateStatus(const String& msg)
 void
 ClientApp::resetRestartTimeout()
 {
-    // retry time can nolonger be changed
-    //s_retryTime = 0.0;
+    m_retryTime = 0.0;
 }
 
 
 double
 ClientApp::nextRestartTimeout()
 {
-    // retry at a constant rate (Issue 52)
-    return RETRY_TIME;
-
-    /*
-    // choose next restart timeout.  we start with rapid retries
-    // then slow down.
-    if (s_retryTime < 1.0) {
-    s_retryTime = 1.0;
+    // Fast initial recovery on transient drops, backed off up to 5s when server is offline
+    if (m_retryTime < 0.5) {
+        m_retryTime = 0.5;
     }
-    else if (s_retryTime < 3.0) {
-    s_retryTime = 3.0;
+    else if (m_retryTime < 1.0) {
+        m_retryTime = 1.0;
+    }
+    else if (m_retryTime < 2.0) {
+        m_retryTime = 2.0;
     }
     else {
-    s_retryTime = 5.0;
+        m_retryTime = 5.0;
     }
-    return s_retryTime;
-    */
+    return m_retryTime;
 }
 
 
@@ -273,7 +317,7 @@ void
 ClientApp::scheduleClientRestart(double retryTime)
 {
     // install a timer and handler to retry later
-    LOG((CLOG_DEBUG "retry in %.0f seconds", retryTime));
+    LOG((CLOG_DEBUG "retry in %.1f seconds", retryTime));
     EventQueueTimer* timer = m_events->newOneShotTimer(retryTime, NULL);
     m_events->adoptHandler(Event::kTimer, timer,
         new TMethodEventJob<ClientApp>(this, &ClientApp::handleClientRestart, timer));
@@ -291,6 +335,31 @@ ClientApp::handleClientConnected(const Event&, void*)
 }
 
 
+double
+ClientApp::advanceServerAddressAndGetRetryDelay()
+{
+    if (m_serverAddresses.size() > 1) {
+        m_serverAddressIndex = (m_serverAddressIndex + 1) % m_serverAddresses.size();
+        *m_serverAddress = m_serverAddresses[m_serverAddressIndex];
+        if (m_client != NULL) {
+            m_client->setServerAddress(*m_serverAddress);
+        }
+        LOG((CLOG_NOTE "switching to next server address (%zu/%zu): %s:%d",
+            m_serverAddressIndex + 1,
+            m_serverAddresses.size(),
+            m_serverAddress->getHostname().c_str(),
+            m_serverAddress->getPort()));
+
+        // Fail over quickly across candidate addresses within the same cycle,
+        // then apply exponential backoff once all candidates have been tried.
+        if (m_serverAddressIndex != 0) {
+            return 0.5;
+        }
+    }
+    return nextRestartTimeout();
+}
+
+
 void
 ClientApp::handleClientFailed(const Event& e, void*)
 {
@@ -305,7 +374,7 @@ ClientApp::handleClientFailed(const Event& e, void*)
     else {
         LOG((CLOG_WARN "failed to connect to server: %s", info->m_what.c_str()));
         if (!m_suspended) {
-            scheduleClientRestart(nextRestartTimeout());
+            scheduleClientRestart(advanceServerAddressAndGetRetryDelay());
         }
     }
     delete info;
@@ -320,7 +389,7 @@ ClientApp::handleClientDisconnected(const Event&, void*)
         m_events->addEvent(Event(Event::kQuit));
     }
     else if (!m_suspended) {
-        scheduleClientRestart(nextRestartTimeout());
+        scheduleClientRestart(advanceServerAddressAndGetRetryDelay());
     }
     updateStatus();
 }

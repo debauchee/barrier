@@ -31,4 +31,5 @@ public:
     Config*                m_config;
     String                m_screenChangeScript;
     bool check_client_certificates = true;
+    bool m_enableStdinControl = false;
 };

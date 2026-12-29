@@ -37,9 +37,22 @@ class LogWindow : public QDialog, public Ui::LogWindowBase
         void appendDebug(const QString& text);
         void appendError(const QString& text);
 
-    private slots:
+    private Q_SLOTS:
         void on_m_pButtonHide_clicked();
         void on_m_pButtonClearLog_clicked();
+        void onSearchTextChanged(const QString& text);
+        void findNext();
+        void findPrevious();
+        void focusSearchBar();
+
+    protected:
+        void closeEvent(QCloseEvent* event) override;
+        void hideEvent(QHideEvent* event) override;
+
+    private:
+        bool findMatch(bool backward);
+        void updateSearchStatus(const QString& query);
+        void saveWindowGeometry() const;
 
 };
 

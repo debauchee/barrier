@@ -47,7 +47,7 @@ public:
 protected:
     void changeEvent(QEvent *e);
 
-private slots:
+private Q_SLOTS:
     void on_m_pCheckBoxIgnoreClient_toggled(bool checked);
     void handleButtonLeft();
     void handleButtonUp();

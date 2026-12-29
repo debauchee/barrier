@@ -27,4 +27,6 @@ public:
 
 public:
     int                    m_yscroll;
+    double                 m_connectTimeout;
+    double                 m_keepAliveTimeout;
 };

@@ -147,6 +147,7 @@ public:
     IDataSocketEvents&            forIDataSocket();
     IListenSocketEvents&        forIListenSocket();
     ISocketEvents&                forISocket();
+    EiScreenEvents&             forEiScreen();
     OSXScreenEvents&            forOSXScreen();
     ClientListenerEvents&        forClientListener();
     ClientProxyEvents&            forClientProxy();
@@ -169,6 +170,7 @@ private:
     IDataSocketEvents*            m_typesForIDataSocket;
     IListenSocketEvents*        m_typesForIListenSocket;
     ISocketEvents*                m_typesForISocket;
+    EiScreenEvents*             m_typesForEiScreen;
     OSXScreenEvents*            m_typesForOSXScreen;
     ClientListenerEvents*        m_typesForClientListener;
     ClientProxyEvents*            m_typesForClientProxy;

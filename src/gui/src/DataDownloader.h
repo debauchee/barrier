@@ -37,10 +37,10 @@ public:
     void download(QUrl url);
     bool isFinished() const { return m_IsFinished; }
 
-signals:
+Q_SIGNALS:
     void isComplete();
 
-private slots:
+private Q_SLOTS:
     void complete(QNetworkReply* reply);
 
 private:

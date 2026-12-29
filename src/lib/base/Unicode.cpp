@@ -488,15 +488,16 @@ Unicode::doUTF16ToUTF8(const UInt8* data, UInt32 n, bool* errors)
             toUTF8(dst, s_replacement, NULL);
         }
         else if (c >= 0x0000d800 && c <= 0x0000dbff) {
-            UInt32 c2 = decode16(data, byteSwapped);
-            data += 2;
-            --n;
+            UInt32 c2 = decode16(data + 2, byteSwapped);
             if (c2 < 0x0000dc00 || c2 > 0x0000dfff) {
-                // error -- [d800,dbff] not followed by [dc00,dfff]
+                // error -- [d800,dbff] not followed by [dc00,dfff];
+                // keep data pointing at c so the loop advances to c2 next.
                 setError(errors);
                 toUTF8(dst, s_replacement, NULL);
             }
             else {
+                data += 2;
+                --n;
                 c = (((c - 0x0000d800) << 10) | (c2 - 0x0000dc00)) + 0x00010000;
                 toUTF8(dst, c, errors);
             }

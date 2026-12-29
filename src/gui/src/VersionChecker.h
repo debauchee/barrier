@@ -33,9 +33,9 @@ public:
     QString getVersion();
     void setApp(const QString& app) { m_app = app; }
     int compareVersions(const QString& left, const QString& right);
-public slots:
+public Q_SLOTS:
     void replyFinished(QNetworkReply* reply);
-signals:
+Q_SIGNALS:
     void updateFound(const QString& version);
 private:
     QNetworkAccessManager* m_manager;

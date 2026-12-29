@@ -43,6 +43,10 @@ elseif (APPLE)
 elseif (UNIX)
     file(GLOB platform_sources "platform/XWindows*.cpp")
     file(GLOB platform_headers "platform/XWindows*.h")
+    if (BUILD_LIBEI)
+        file(GLOB wayland_test_sources "platform/Wayland*.cpp")
+        list(APPEND sources ${wayland_test_sources})
+    endif()
 endif()
 
 list(APPEND sources ${platform_headers})
@@ -66,3 +70,5 @@ endif()
 add_executable(unittests ${sources})
 target_link_libraries(unittests
     arch base client server common io net platform server synlib mt ipc ${GTEST_LIBRARIES} ${GMOCK_LIBRARIES} ${libs} ${OPENSSL_LIBS})
+
+add_test(NAME unittests COMMAND unittests)

@@ -831,45 +831,37 @@ XWindowsScreen::fakeMouseRelativeMove(SInt32 dx, SInt32 dy) const
 void
 XWindowsScreen::fakeMouseWheel(SInt32 xDelta, SInt32 yDelta) const
 {
-    int numEvents;
-
-    if ((!xDelta && !yDelta) || (xDelta && yDelta)) {
-        // Invalid scrolling inputs
+    if (!xDelta && !yDelta) {
         return;
     }
 
     // 4,  5,    6,    7
     // up, down, left, right
-    unsigned int xButton;
+    bool sent = false;
 
     if (yDelta) { // vertical scroll
-        numEvents = y_accumulateMouseScroll(yDelta);
-        if (numEvents >= 0) {
-            xButton = 4; // up
-        }
-        else {
-            xButton = 5; // down
-        }
-    }
-    else { // horizontal scroll
-        numEvents = x_accumulateMouseScroll(xDelta);
-        if (numEvents >= 0) {
-            xButton = 7; // right
-        }
-        else {
-            xButton = 6; // left
+        int numEvents = y_accumulateMouseScroll(yDelta);
+        unsigned int xButton = (numEvents >= 0) ? 4 : 5;
+        for (int n = std::abs(numEvents); n > 0; --n) {
+            m_impl->XTestFakeButtonEvent(m_display, xButton, True, CurrentTime);
+            m_impl->XTestFakeButtonEvent(m_display, xButton, False, CurrentTime);
+            sent = true;
         }
     }
 
-    numEvents = std::abs(numEvents);
+    if (xDelta) { // horizontal scroll (independent of vertical for touchpad diagonal scroll)
+        int numEvents = x_accumulateMouseScroll(xDelta);
+        unsigned int xButton = (numEvents >= 0) ? 7 : 6;
+        for (int n = std::abs(numEvents); n > 0; --n) {
+            m_impl->XTestFakeButtonEvent(m_display, xButton, True, CurrentTime);
+            m_impl->XTestFakeButtonEvent(m_display, xButton, False, CurrentTime);
+            sent = true;
+        }
+    }
 
-	// send as many clicks as necessary
-    for (; numEvents > 0; numEvents--) {
-        m_impl->XTestFakeButtonEvent(m_display, xButton, True, CurrentTime);
-        m_impl->XTestFakeButtonEvent(m_display, xButton, False, CurrentTime);
-	}
-
-    m_impl->XFlush(m_display);
+    if (sent) {
+        m_impl->XFlush(m_display);
+    }
 }
 
 Display*

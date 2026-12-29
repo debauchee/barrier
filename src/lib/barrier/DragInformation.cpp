@@ -30,48 +30,68 @@ DragInformation::DragInformation() :
 {
 }
 
+static bool
+isSafeBasename(const String& name)
+{
+    if (name.empty() || name == "." || name == "..") {
+        return false;
+    }
+    if (name.find('/') != String::npos ||
+        name.find('\\') != String::npos ||
+        name.find(':') != String::npos ||
+        name.find('\0') != String::npos) {
+        return false;
+    }
+    return true;
+}
+
 void
 DragInformation::parseDragInfo(DragFileList& dragFileList, UInt32 fileNum, String data)
 {
     size_t startPos = 0;
-    size_t findResult1 = 0;
-    size_t findResult2 = 0;
     dragFileList.clear();
-    String slash("\\");
-    if (data.find("/", startPos) != string::npos) {
-        slash = "/";
-    }
 
     UInt32 index = 0;
-    while (index < fileNum) {
-        findResult1 = data.find(',', startPos);
-        findResult2 = data.find_last_of(slash, findResult1);
-
-        if (findResult1 == startPos) {
-            //TODO: file number does not match, something goes wrong
+    while (index < fileNum && startPos < data.size()) {
+        size_t commaPos = data.find(',', startPos);
+        if (commaPos == String::npos || commaPos == startPos) {
             break;
         }
 
-        // set filename
-        if (findResult1 - findResult2 > 1) {
-            String filename = data.substr(findResult2 + 1,
-                findResult1 - findResult2 - 1);
-            DragInformation di;
-            di.setFilename(filename);
-            dragFileList.push_back(di);
-        }
-        startPos = findResult1 + 1;
+        String rawPath = data.substr(startPos, commaPos - startPos);
+        size_t lastSep = rawPath.find_last_of("/\\");
+        String filename = (lastSep != String::npos)
+            ? rawPath.substr(lastSep + 1)
+            : rawPath;
 
-        //set filesize
-        findResult2 = data.find(',', startPos);
-        if (findResult2 - findResult1 > 1) {
-            String filesize = data.substr(findResult1 + 1,
-                                           findResult2 - findResult1 - 1);
-            size_t size = stringToNum(filesize);
-            dragFileList.at(index).setFilesize(size);
-        }
-        startPos = findResult1 + 1;
+        startPos = commaPos + 1;
 
+        size_t sizeCommaPos = data.find(',', startPos);
+        size_t parsedSize = 0;
+        if (sizeCommaPos != String::npos) {
+            if (sizeCommaPos > startPos) {
+                String sizeStr = data.substr(startPos, sizeCommaPos - startPos);
+                parsedSize = stringToNum(sizeStr);
+            }
+            startPos = sizeCommaPos + 1;
+        } else {
+            if (startPos < data.size()) {
+                String sizeStr = data.substr(startPos);
+                parsedSize = stringToNum(sizeStr);
+            }
+            startPos = data.size();
+        }
+
+        if (!isSafeBasename(filename)) {
+            LOG((CLOG_WARN "rejecting unsafe drag filename: %s", rawPath.c_str()));
+            ++index;
+            continue;
+        }
+
+        DragInformation di;
+        di.setFilename(filename);
+        di.setFilesize(parsedSize);
+        dragFileList.push_back(di);
         ++index;
     }
 

@@ -15,16 +15,18 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-cmake_minimum_required (VERSION 3.4)
+cmake_minimum_required (VERSION 3.20)
 project (barrier C CXX)
 
 option (BARRIER_BUILD_GUI "Build the GUI" ON)
 option (BARRIER_BUILD_INSTALLER "Build the installer" ON)
 option (BARRIER_BUILD_TESTS "Build the tests" ON)
+option (BARRIER_BUILD_LIBEI "Build with libei/Wayland support" OFF)
+option (BARRIER_REQUIRE_FULL_WAYLAND "Fail configure if full Wayland libportal features (InputCapture, Clipboard, RestoreToken) or libpng are missing" OFF)
 option (BARRIER_USE_EXTERNAL_GTEST "Use external installation of Google Test framework" OFF)
 
 set (CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set (CMAKE_CXX_STANDARD 14)
+set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_EXTENSIONS OFF)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -35,7 +37,6 @@ if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 include (cmake/Version.cmake)
-include (cmake/Package.cmake)
 
 # TODO: Find out why we need these, and remove them
 if (COMMAND cmake_policy)
@@ -139,7 +140,7 @@ if (UNIX)
     endif()
 
     if (APPLE)
-        set (CMAKE_CXX_FLAGS "--sysroot ${CMAKE_OSX_SYSROOT} ${CMAKE_CXX_FLAGS} -DGTEST_USE_OWN_TR1_TUPLE=1")
+        set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DGTEST_USE_OWN_TR1_TUPLE=1")
 
         find_library (lib_ScreenSaver ScreenSaver)
         find_library (lib_IOKit IOKit)
@@ -260,6 +261,60 @@ if (UNIX)
 
     # For config.h, set some static values; it may be a good idea to make
     # these values dynamic for non-standard UNIX compilers.
+    if (NOT APPLE AND BARRIER_BUILD_LIBEI)
+        include (FindPkgConfig)
+        pkg_check_modules (LIBEI REQUIRED "libei-1.0 >= 0.99.1")
+        pkg_check_modules (LIBXKBCOMMON REQUIRED xkbcommon)
+        pkg_check_modules (GLIB2 REQUIRED glib-2.0 gio-2.0 gio-unix-2.0)
+        pkg_check_modules (LIBPORTAL REQUIRED libportal)
+        find_library (LIBM m)
+        find_package (PNG QUIET)
+        include_directories (${LIBEI_INCLUDE_DIRS} ${LIBXKBCOMMON_INCLUDE_DIRS} ${LIBPORTAL_INCLUDE_DIRS} ${GLIB2_INCLUDE_DIRS})
+        link_directories (${LIBEI_LIBRARY_DIRS} ${LIBXKBCOMMON_LIBRARY_DIRS} ${LIBPORTAL_LIBRARY_DIRS} ${GLIB2_LIBRARY_DIRS})
+        # Place LIBPORTAL before GLIB2 so static libportal.a resolves GLib/GIO symbols cleanly.
+        list (APPEND libs ${LIBEI_LINK_LIBRARIES} ${LIBXKBCOMMON_LINK_LIBRARIES} ${LIBPORTAL_LINK_LIBRARIES} ${GLIB2_LINK_LIBRARIES} ${LIBM})
+        if (PNG_FOUND)
+            set (HAVE_LIBPNG 1)
+            include_directories (${PNG_INCLUDE_DIRS})
+            list (APPEND libs ${PNG_LIBRARIES})
+        endif()
+
+        include (CMakePushCheckState)
+        include (CheckCXXSourceCompiles)
+        cmake_push_check_state (RESET)
+        set (CMAKE_REQUIRED_INCLUDES "${CMAKE_REQUIRED_INCLUDES};${LIBPORTAL_INCLUDE_DIRS};${GLIB2_INCLUDE_DIRS}")
+        set (CMAKE_REQUIRED_LIBRARIES "${CMAKE_REQUIRED_LIBRARIES};${LIBPORTAL_LDFLAGS};${GLIB2_LDFLAGS}")
+        check_symbol_exists (xdp_session_connect_to_eis "libportal/portal.h" HAVE_LIBPORTAL_SESSION_CONNECT_TO_EIS)
+        check_symbol_exists (xdp_portal_create_remote_desktop_session_full "libportal/portal.h" HAVE_LIBPORTAL_CREATE_REMOTE_DESKTOP_SESSION_FULL)
+        check_symbol_exists (xdp_input_capture_session_connect_to_eis "libportal/inputcapture.h" HAVE_LIBPORTAL_INPUTCAPTURE)
+        check_symbol_exists (xdp_session_request_clipboard "libportal/portal.h;libportal/clipboard.h" HAVE_LIBPORTAL_CLIPBOARD)
+        check_symbol_exists (xdp_input_capture_session_get_restore_token "libportal/inputcapture.h" HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE)
+        check_cxx_source_compiles ("#include <libportal/portal.h>
+            int main() { XdpOutputType out = XDP_OUTPUT_NONE; (void)out; return 0; }
+        " HAVE_LIBPORTAL_OUTPUT_NONE)
+        cmake_pop_check_state ()
+
+        message (STATUS "Wayland libportal ${LIBPORTAL_VERSION}: InputCapture=${HAVE_LIBPORTAL_INPUTCAPTURE} Clipboard=${HAVE_LIBPORTAL_CLIPBOARD} RestoreToken=${HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE} LibPNG=${HAVE_LIBPNG}")
+        if (BARRIER_REQUIRE_FULL_WAYLAND)
+            set (_missing_wayland_features "")
+            foreach (_feat
+                HAVE_LIBPORTAL_SESSION_CONNECT_TO_EIS
+                HAVE_LIBPORTAL_CREATE_REMOTE_DESKTOP_SESSION_FULL
+                HAVE_LIBPORTAL_INPUTCAPTURE
+                HAVE_LIBPORTAL_CLIPBOARD
+                HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE
+                HAVE_LIBPORTAL_OUTPUT_NONE
+                HAVE_LIBPNG)
+                if (NOT ${_feat})
+                    list (APPEND _missing_wayland_features ${_feat})
+                endif()
+            endforeach()
+            if (_missing_wayland_features)
+                message (FATAL_ERROR "BARRIER_REQUIRE_FULL_WAYLAND is ON, but required Wayland feature(s) are missing: ${_missing_wayland_features}. Install libportal >= 0.10 and libpng-dev.")
+            endif()
+        endif()
+    endif()
+
     set (ACCEPT_TYPE_ARG3 socklen_t)
     set (HAVE_CXX_BOOL 1)
     set (HAVE_CXX_CASTS 1)
@@ -282,6 +337,10 @@ if (UNIX)
         add_definitions (-DWINAPI_CARBON=1 -D_THREAD_SAFE)
     else()
         add_definitions (-DWINAPI_XWINDOWS=1)
+        if (BARRIER_BUILD_LIBEI)
+            add_definitions (-DWINAPI_LIBEI=1)
+            set (BUILD_LIBEI 1)
+        endif()
     endif()
 
 elseif (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
@@ -302,24 +361,14 @@ elseif (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
     )
 endif()
 
-include_directories("${CMAKE_SOURCE_DIR}/ext/gulrak-filesystem/include")
 
 #
 # OpenSSL
 #
 if (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
-    set (OPENSSL_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/ext/openssl/windows)
-    if (CMAKE_SIZEOF_VOID_P EQUAL 8)
-        set (OPENSSL_ROOT "${OPENSSL_ROOT}/x64")
-    else()
-        set (OPENSSL_ROOT "${OPENSSL_ROOT}/x86")
-    endif()
-
-    include_directories (BEFORE SYSTEM ${OPENSSL_ROOT}/include)
-    set (OPENSSL_LIBS
-        ${OPENSSL_ROOT}/lib/libeay32.lib
-        ${OPENSSL_ROOT}/lib/ssleay32.lib
-    )
+    find_package (OpenSSL REQUIRED)
+    include_directories (${OPENSSL_INCLUDE_DIR})
+    set (OPENSSL_LIBS OpenSSL::SSL OpenSSL::Crypto)
 elseif (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
     find_program(APT_PROGRAM "apt")
     find_program(BREW_PROGRAM "brew")
@@ -354,6 +403,16 @@ elseif (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
             ${OPENSSL_ROOT}/lib/libssl.a
             ${OPENSSL_ROOT}/lib/libcrypto.a
         )
+    elseif (IS_DIRECTORY /opt/homebrew/opt/openssl@3 AND BREW_PROGRAM)
+        # brew (Apple Silicon OpenSSL 3)
+        set (OPENSSL_ROOT /opt/homebrew/opt/openssl@3)
+
+        include_directories (BEFORE SYSTEM ${OPENSSL_ROOT}/include)
+
+        set (OPENSSL_LIBS
+            ${OPENSSL_ROOT}/lib/libssl.a
+            ${OPENSSL_ROOT}/lib/libcrypto.a
+        )
     elseif (IS_DIRECTORY /opt/homebrew/opt/openssl AND BREW_PROGRAM)
         # brew
         set (OPENSSL_ROOT /opt/homebrew/opt/openssl)
@@ -364,6 +423,9 @@ elseif (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
             ${OPENSSL_ROOT}/lib/libssl.a
             ${OPENSSL_ROOT}/lib/libcrypto.a
         )
+    else()
+        find_package (OpenSSL REQUIRED)
+        set (OPENSSL_LIBS OpenSSL::SSL OpenSSL::Crypto)
     endif()
 
 elseif (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
@@ -445,6 +507,8 @@ endif()
 if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     configure_files (${CMAKE_CURRENT_SOURCE_DIR}/dist/rpm ${CMAKE_BINARY_DIR}/rpm)
     install(FILES res/barrier.svg DESTINATION share/icons/hicolor/scalable/apps)
+    install(FILES res/barrier.png DESTINATION share/icons/hicolor/256x256/apps)
+    install(FILES doc/barrierc.1 doc/barriers.1 DESTINATION share/man/man1)
     if("${VERSION_MAJOR}" STREQUAL "2")
         install(FILES res/barrier2.desktop DESTINATION share/applications)
     else()
@@ -459,3 +523,5 @@ endif()
 enable_testing()
 
 add_subdirectory (src)
+
+include (cmake/Package.cmake)

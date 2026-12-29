@@ -151,6 +151,9 @@ public:
     //! Store ClientListener pointer
     void                setListener(ClientListener* p) { m_clientListener = p; }
 
+    //! Lock, unlock, or toggle cursor lock on the current screen
+    void                lockCursorToScreen(LockCursorToScreenInfo::State state);
+
     //@}
     //! @name accessors
     //@{

@@ -100,6 +100,10 @@ REGISTER_EVENT(ISocket, disconnected)
 REGISTER_EVENT(ISocket, stopRetry)
 
 //
+// EiScreen
+REGISTER_EVENT(EiScreen, connectedToEis)
+REGISTER_EVENT(EiScreen, sessionClosed)
+
 // OSXScreen
 //
 

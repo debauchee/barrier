@@ -123,12 +123,27 @@ MSWindowsClipboard::open(Time time) const
 {
     LOG((CLOG_DEBUG "open clipboard"));
 
-    if (!OpenClipboard(m_window)) {
-        // unable to cause this in integ tests; but this can happen!
-        // * http://symless.com/pm/issues/86
-        // * http://symless.com/pm/issues/1256
-        // logging improved to see if we can catch more info next time.
-        LOG((CLOG_WARN "failed to open clipboard: %d", GetLastError()));
+    constexpr int kMaxOpenAttempts = 10;
+    constexpr DWORD kRetryDelayMs = 10;
+    bool opened = false;
+    DWORD lastError = 0;
+
+    for (int attempt = 1; attempt <= kMaxOpenAttempts; ++attempt) {
+        if (OpenClipboard(m_window)) {
+            opened = true;
+            break;
+        }
+        lastError = GetLastError();
+        if (attempt < kMaxOpenAttempts) {
+            LOG((CLOG_DEBUG1 "open clipboard attempt %d/%d failed (%lu), retrying",
+                 attempt, kMaxOpenAttempts, static_cast<unsigned long>(lastError)));
+            Sleep(kRetryDelayMs);
+        }
+    }
+
+    if (!opened) {
+        LOG((CLOG_WARN "failed to open clipboard after %d attempts: %lu",
+             kMaxOpenAttempts, static_cast<unsigned long>(lastError)));
         return false;
     }
 

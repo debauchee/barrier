@@ -67,6 +67,9 @@ ArgParser::parseServerArgs(ServerArgs& args, int argc, const char* const* argv)
         }
         else if (isArg(i, argc, argv, nullptr, "--disable-client-cert-checking")) {
             args.check_client_certificates = false;
+        }
+        else if (isArg(i, argc, argv, nullptr, "--enable-stdin-control")) {
+            args.m_enableStdinControl = true;
         } else {
             LOG((CLOG_PRINT "%s: unrecognized option `%s'" BYE, args.m_exename.c_str(), argv[i], args.m_exename.c_str()));
             return false;
@@ -106,6 +109,28 @@ ArgParser::parseClientArgs(ClientArgs& args, int argc, const char* const* argv)
         else if (isArg(i, argc, argv, NULL, "--yscroll", 1)) {
             // define scroll
             args.m_yscroll = atoi(argv[++i]);
+        }
+        else if (isArg(i, argc, argv, NULL, "--connect-timeout", 1)) {
+            const char* val = argv[++i];
+            char* endptr = nullptr;
+            double timeout = strtod(val, &endptr);
+            if (!endptr || endptr == val || *endptr != '\0' || !(timeout >= 1.0 && timeout <= 60.0)) {
+                LOG((CLOG_PRINT "%s: invalid --connect-timeout value (expected 1..60 seconds)" BYE,
+                     args.m_exename.c_str(), args.m_exename.c_str()));
+                return false;
+            }
+            args.m_connectTimeout = timeout;
+        }
+        else if (isArg(i, argc, argv, NULL, "--keepalive-timeout", 1)) {
+            const char* val = argv[++i];
+            char* endptr = nullptr;
+            double timeout = strtod(val, &endptr);
+            if (!endptr || endptr == val || *endptr != '\0' || !(timeout >= 3.0 && timeout <= 300.0)) {
+                LOG((CLOG_PRINT "%s: invalid --keepalive-timeout value (expected 3..300 seconds)" BYE,
+                     args.m_exename.c_str(), args.m_exename.c_str()));
+                return false;
+            }
+            args.m_keepAliveTimeout = timeout;
         }
         else {
             if (i + 1 == argc) {
@@ -171,6 +196,16 @@ ArgParser::parseCarbonArg(ArgsBase& argsBase, const int& argc, const char* const
 bool
 ArgParser::parseXWindowsArg(ArgsBase& argsBase, const int& argc, const char* const* argv, int& i)
 {
+#if WINAPI_LIBEI
+    if (isArg(i, argc, argv, nullptr, "--use-ei")) {
+        argsBase.m_useEi = true;
+        return true;
+    }
+    else if (isArg(i, argc, argv, nullptr, "--disable-portal")) {
+        argsBase.m_usePortal = false;
+        return true;
+    }
+#endif
     if (isArg(i, argc, argv, "-display", "--display", 1)) {
         // use alternative display
         argsBase.m_display = argv[++i];

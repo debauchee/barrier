@@ -1,0 +1,212 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  linux-qt6:
+    name: Linux (${{ matrix.arch }} / Ubuntu 24.04 / Qt6 / C++17)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build pkg-config \
+            qt6-base-dev qt6-tools-dev qt6-tools-dev-tools \
+            libssl-dev libcurl4-openssl-dev \
+            libavahi-compat-libdnssd-dev \
+            libx11-dev libxtst-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev \
+            libei-dev meson libglib2.0-dev libxkbcommon-dev libpng-dev \
+            libgtest-dev libgmock-dev
+
+      - name: Build static libportal 0.11.0 (full Wayland InputCapture + Clipboard + RestoreToken)
+        run: |
+          curl -fSL -o /tmp/libportal-0.11.0.tar.gz \
+            https://github.com/flatpak/libportal/archive/refs/tags/0.11.0.tar.gz
+          tar -xzf /tmp/libportal-0.11.0.tar.gz -C /tmp
+          meson setup /tmp/libportal-build /tmp/libportal-0.11.0 \
+            --prefix=/opt/libportal \
+            --libdir=lib \
+            -Ddefault_library=static \
+            -Dbackend-gtk3=disabled \
+            -Dbackend-gtk4=disabled \
+            -Dbackend-qt5=disabled \
+            -Dbackend-qt6=disabled \
+            -Dintrospection=false \
+            -Dvapi=false \
+            -Ddocs=false \
+            -Dtests=false \
+            -Dportal-tests=false
+          ninja -C /tmp/libportal-build
+          sudo ninja -C /tmp/libportal-build install
+          PKG_CONFIG_PATH=/opt/libportal/lib/pkgconfig pkg-config --modversion libportal
+
+      - name: Configure
+        env:
+          PKG_CONFIG_PATH: /opt/libportal/lib/pkgconfig
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBARRIER_USE_EXTERNAL_GTEST=ON \
+            -DBARRIER_BUILD_GUI=ON \
+            -DBARRIER_BUILD_LIBEI=ON \
+            -DBARRIER_REQUIRE_FULL_WAYLAND=ON \
+            -DBARRIER_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify static libportal linkage & CPack packaging (.deb & .tar.gz)
+        run: |
+          uname -m
+          if ldd build/bin/barriers | grep -i libportal; then
+            echo "ERROR: barriers should statically link libportal 0.11.0, not dynamically depend on system libportal.so"
+            exit 1
+          fi
+          cpack --config build/CPackConfig.cmake -G "DEB;TGZ" -B build/packages
+          ls -lh build/packages/
+          dpkg-deb --info build/packages/*.deb
+
+  macos-qt6:
+    name: macOS (${{ matrix.arch }} / Qt6 / C++17)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: 'mac'
+          target: 'desktop'
+          arch: 'clang_64'
+
+      - name: Install dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install ninja openssl@3 googletest
+
+      - name: Configure
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          GTEST_PREFIX="$(brew --prefix googletest)"
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${Qt6_DIR};${GTEST_PREFIX}" \
+            -DOPENSSL_ROOT_DIR="${OPENSSL_PREFIX}" \
+            -DBARRIER_USE_EXTERNAL_GTEST=ON \
+            -DBARRIER_BUILD_GUI=ON \
+            -DBARRIER_BUILD_TESTS=ON
+
+      - name: Build
+        run: |
+          export PATH="${Qt6_DIR}/bin:${PATH}"
+          cmake --build build --parallel
+
+      - name: Verify native architecture
+        run: |
+          lipo -archs build/bin/barrier
+          lipo -archs build/bin/barrier | grep -qw "${{ matrix.arch }}"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  windows-qt6:
+    name: Windows (x64 / MSVC / Qt6 / C++17)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+
+      - name: Install OpenSSL and GTest
+        shell: pwsh
+        run: |
+          choco install ninja -y --no-progress
+          vcpkg install openssl:x64-windows gtest:x64-windows
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $vcpkgToolchain = "$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkgToolchain" `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DBARRIER_USE_EXTERNAL_GTEST=ON `
+            -DBARRIER_BUILD_GUI=ON `
+            -DBARRIER_BUILD_TESTS=ON
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --parallel
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin;$env:PATH"
+          ctest --test-dir build --output-on-failure
+
+      - name: Verify Windows NSIS installer packaging
+        shell: pwsh
+        run: |
+          $pkgDir = "build/pkg-win"
+          New-Item -ItemType Directory -Force -Path $pkgDir, "build/packages" | Out-Null
+          Copy-Item build/bin/barrier.exe, build/bin/barriers.exe, build/bin/barrierc.exe $pkgDir/
+          Copy-Item "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin/libssl-3-x64.dll", "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin/libcrypto-3-x64.dll" $pkgDir/ -ErrorAction SilentlyContinue
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --compiler-runtime "$pkgDir/barrier.exe"
+          if ($env:VCToolsRedistDir) {
+            $crtDir = Get-ChildItem -Path "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($crtDir) {
+              Copy-Item "$($crtDir.FullName)\vcruntime140.dll", "$($crtDir.FullName)\vcruntime140_1.dll", "$($crtDir.FullName)\msvcp140.dll" $pkgDir/ -ErrorAction SilentlyContinue
+            }
+          }
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          $repoRoot = (Get-Location).Path
+          $stageAbs = (Resolve-Path $pkgDir).Path
+          $outAbs = Join-Path (Resolve-Path "build/packages").Path "barrier-ci-windows-x64-setup.exe"
+          & $makensis /DAPP_VERSION="ci" /DSTAGE_DIR="$stageAbs" /DREPO_ROOT="$repoRoot" /DOUTPUT_FILE="$outAbs" dist/nsis/barrier.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item "build/packages/barrier-ci-windows-x64-setup.exe" | Format-List Name, Length

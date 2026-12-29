@@ -103,6 +103,12 @@ class AppConfig: public QObject
         void setMinimizeToTray(bool b);
         bool getMinimizeToTray();
 
+        void setClientConnectTimeout(int seconds);
+        int clientConnectTimeout() const;
+
+        void setClientKeepAliveTimeout(int seconds);
+        int clientKeepAliveTimeout() const;
+
         void saveSettings();
 
 protected:
@@ -139,6 +145,8 @@ protected:
         bool m_AutoHide;
         bool m_AutoStart;
         bool m_MinimizeToTray;
+        int m_ClientConnectTimeout = 5;
+        int m_ClientKeepAliveTimeout = 0;
 
         static const char m_BarriersName[];
         static const char m_BarriercName[];

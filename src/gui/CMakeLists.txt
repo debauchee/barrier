@@ -1,6 +1,7 @@
-cmake_minimum_required (VERSION 3.4)
+cmake_minimum_required (VERSION 3.20)
 
-find_package (Qt5 REQUIRED COMPONENTS Core Widgets Network)
+find_package (Qt6 REQUIRED COMPONENTS Core Widgets Network)
+add_definitions (-DQT_NO_KEYWORDS)
 set (CMAKE_AUTOMOC ON)
 set (CMAKE_AUTORCC ON)
 set (CMAKE_AUTOUIC ON)
@@ -9,12 +10,14 @@ set (CMAKE_INCLUDE_CURRENT_DIR ON)
 # files that are used both in tests and the app
 set(GUI_COMMON_SOURCE_FILES
     src/Action.cpp
+    src/AutoStartManager.cpp
     src/Hotkey.cpp
     src/KeySequence.cpp
 )
 
 set(GUI_COMMON_HEADER_FILES
     src/Action.h
+    src/AutoStartManager.h
     src/Hotkey.h
     src/KeySequence.h
 )
@@ -52,11 +55,7 @@ set(GUI_SOURCE_FILES
     src/SslCertificate.cpp
     src/TrashScreenWidget.cpp
     src/VersionChecker.cpp
-    src/ZeroconfBrowser.cpp
-    src/ZeroconfRegister.cpp
-    src/ZeroconfServer.cpp
-    src/ZeroconfService.cpp
-    src/ZeroconfThread.cpp
+
 )
 
 set(GUI_HEADER_FILES
@@ -93,12 +92,7 @@ set(GUI_HEADER_FILES
     src/SslCertificate.h
     src/TrashScreenWidget.h
     src/VersionChecker.h
-    src/ZeroconfBrowser.h
-    src/ZeroconfRecord.h
-    src/ZeroconfRegister.h
-    src/ZeroconfServer.h
-    src/ZeroconfService.h
-    src/ZeroconfThread.h
+
 )
 
 set(GUI_UI_FILES
@@ -131,23 +125,48 @@ add_executable (barrier WIN32
 
 include_directories (./src)
 
-target_link_libraries(barrier net base io Qt5::Core Qt5::Widgets Qt5::Network ${OPENSSL_LIBS})
+target_link_libraries(barrier net base io Qt6::Core Qt6::Widgets Qt6::Network ${OPENSSL_LIBS})
 target_compile_definitions (barrier PRIVATE -DBARRIER_VERSION_STAGE="${BARRIER_VERSION_STAGE}")
 target_compile_definitions (barrier PRIVATE -DBARRIER_REVISION="${BARRIER_REVISION}")
 
+set (BARRIER_HAVE_ZEROCONF 0)
 if (WIN32)
-    include_directories ($ENV{BONJOUR_SDK_HOME}/Include)
     find_library (DNSSD_LIB dnssd.lib
                   HINTS ENV BONJOUR_SDK_HOME
                   PATH_SUFFIXES "Lib/x64")
     set_target_properties (barrier PROPERTIES LINK_FLAGS "/NODEFAULTLIB:LIBCMT")
-    target_link_libraries (barrier ${DNSSD_LIB})
+    if (DNSSD_LIB)
+        set (BARRIER_HAVE_ZEROCONF 1)
+        target_include_directories (barrier PRIVATE $ENV{BONJOUR_SDK_HOME}/Include)
+        target_link_libraries (barrier ${DNSSD_LIB})
+    else()
+        message (STATUS "Bonjour SDK (dnssd.lib) not found on Windows; building GUI without Zeroconf auto-discovery")
+    endif()
 elseif (APPLE)
+    set (BARRIER_HAVE_ZEROCONF 1)
     find_library(APPSERVICES_LIB ApplicationServices)
     target_link_libraries(barrier ${APPSERVICES_LIB})
 else()
+    set (BARRIER_HAVE_ZEROCONF 1)
     target_link_libraries (barrier dns_sd)
 endif()
+
+if (BARRIER_HAVE_ZEROCONF)
+    target_sources (barrier PRIVATE
+        src/ZeroconfBrowser.cpp
+        src/ZeroconfRegister.cpp
+        src/ZeroconfServer.cpp
+        src/ZeroconfService.cpp
+        src/ZeroconfThread.cpp
+        src/ZeroconfBrowser.h
+        src/ZeroconfRecord.h
+        src/ZeroconfRegister.h
+        src/ZeroconfServer.h
+        src/ZeroconfService.h
+        src/ZeroconfThread.h
+    )
+endif()
+target_compile_definitions (barrier PRIVATE -DBARRIER_HAVE_ZEROCONF=${BARRIER_HAVE_ZEROCONF})
 
 if (HAVE_X11)
     target_link_libraries (barrier X11)
@@ -163,6 +182,7 @@ endif()
 
 if (BARRIER_BUILD_TESTS)
     set(GUI_TEST_SOURCE_FILES
+        test/AutoStartManagerTests.cpp
         test/KeySequenceTests.cpp
         test/HotkeyTests.cpp
         test/main.cpp
@@ -174,8 +194,8 @@ if (BARRIER_BUILD_TESTS)
         ${GUI_COMMON_HEADER_FILES}
     )
 
-    add_test(guiunittests guiunittests)
+    add_test(NAME guiunittests COMMAND guiunittests)
 
     target_include_directories(guiunittests PUBLIC ../../ext)
-    target_link_libraries(guiunittests gtest gmock Qt5::Core Qt5::Widgets Qt5::Network ${libs})
+    target_link_libraries(guiunittests ${GTEST_LIBRARIES} ${GMOCK_LIBRARIES} Qt6::Core Qt6::Widgets Qt6::Network ${libs})
 endif()

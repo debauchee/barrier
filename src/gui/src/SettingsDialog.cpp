@@ -22,8 +22,11 @@
 #include "QBarrierApplication.h"
 #include "QUtility.h"
 #include "AppConfig.h"
+#include "AutoStartManager.h"
 #include "SslCertificate.h"
 #include "MainWindow.h"
+#include "common/DataDirectories.h"
+#include "io/filesystem.h"
 
 #include <QtCore>
 #include <QtGui>
@@ -49,9 +52,15 @@ SettingsDialog::SettingsDialog(QWidget* parent, AppConfig& config) :
     setIndexFromItemData(m_pComboLanguage, appConfig().language());
     m_pCheckBoxAutoHide->setChecked(appConfig().getAutoHide());
     m_pCheckBoxAutoStart->setChecked(appConfig().getAutoStart());
+    m_pCheckBoxLaunchOnLogin->setChecked(AutoStartManager::isEnabled());
     m_pCheckBoxMinimizeToTray->setChecked(appConfig().getMinimizeToTray());
     m_pCheckBoxEnableCrypto->setChecked(m_appConfig.getCryptoEnabled());
     checkbox_require_client_certificate->setChecked(m_appConfig.getRequireClientCertificate());
+    m_pSpinBoxConnectTimeout->setValue(m_appConfig.clientConnectTimeout());
+    m_pSpinBoxKeepAliveTimeout->setValue(m_appConfig.clientKeepAliveTimeout());
+#if !defined(Q_OS_LINUX)
+    m_pButtonResetWaylandTokens->hide();
+#endif
 
 #if defined(Q_OS_WIN)
     m_pComboElevate->setCurrentIndex(static_cast<int>(appConfig().elevateMode()));
@@ -77,7 +86,25 @@ void SettingsDialog::accept()
     m_appConfig.setAutoHide(m_pCheckBoxAutoHide->isChecked());
     m_appConfig.setAutoStart(m_pCheckBoxAutoStart->isChecked());
     m_appConfig.setMinimizeToTray(m_pCheckBoxMinimizeToTray->isChecked());
+    m_appConfig.setClientConnectTimeout(m_pSpinBoxConnectTimeout->value());
+    int keepAliveTimeout = m_pSpinBoxKeepAliveTimeout->value();
+    if (keepAliveTimeout > 0 && keepAliveTimeout < 3) {
+        keepAliveTimeout = 3;
+    }
+    m_appConfig.setClientKeepAliveTimeout(keepAliveTimeout);
     m_appConfig.saveSettings();
+
+    const bool wantLoginAutoStart = m_pCheckBoxLaunchOnLogin->isChecked();
+    if (wantLoginAutoStart != AutoStartManager::isEnabled()) {
+        QString err;
+        if (!AutoStartManager::setEnabled(wantLoginAutoStart, &err)) {
+            QMessageBox::warning(
+                this,
+                tr("Startup on Login"),
+                tr("Could not update system login autostart setting: %1").arg(err));
+        }
+    }
+
     QDialog::accept();
 }
 
@@ -138,4 +165,33 @@ void SettingsDialog::on_m_pComboLanguage_currentIndexChanged(int index)
 {
     QString ietfCode = m_pComboLanguage->itemData(index).toString();
     QBarrierApplication::getInstance()->switchTranslator(ietfCode);
+}
+
+void SettingsDialog::on_m_pButtonResetWaylandTokens_clicked()
+{
+    const auto profileDir = barrier::DataDirectories::profile();
+    const barrier::fs::path tokens[] = {
+        profileDir / "xdp-remote-desktop-restore-token",
+        profileDir / "xdp-input-capture-restore-token",
+    };
+
+    bool removedAny = false;
+    std::error_code ec;
+    for (const auto& tokenPath : tokens) {
+        if (barrier::fs::remove(tokenPath, ec)) {
+            removedAny = true;
+        }
+    }
+
+    if (removedAny) {
+        QMessageBox::information(
+            this,
+            tr("Wayland permissions reset"),
+            tr("Saved Wayland restore tokens have been cleared. You will be prompted to grant permissions again on next start."));
+    } else {
+        QMessageBox::information(
+            this,
+            tr("Wayland permissions reset"),
+            tr("No saved Wayland restore tokens were found."));
+    }
 }

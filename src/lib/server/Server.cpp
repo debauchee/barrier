@@ -1476,13 +1476,11 @@ Server::handleKeyboardBroadcastEvent(const Event& event, void*)
 }
 
 void
-Server::handleLockCursorToScreenEvent(const Event& event, void*)
+Server::lockCursorToScreen(LockCursorToScreenInfo::State state)
 {
-	LockCursorToScreenInfo* info = (LockCursorToScreenInfo*)event.getData();
-
 	// choose new state
 	bool newState;
-	switch (info->m_state) {
+	switch (state) {
 	case LockCursorToScreenInfo::kOff:
 		newState = false;
 		break;
@@ -1507,6 +1505,13 @@ Server::handleLockCursorToScreenEvent(const Event& event, void*)
 			stopRelativeMoves();
 		}
 	}
+}
+
+void
+Server::handleLockCursorToScreenEvent(const Event& event, void*)
+{
+	LockCursorToScreenInfo* info = (LockCursorToScreenInfo*)event.getData();
+	lockCursorToScreen(info->m_state);
 }
 
 void

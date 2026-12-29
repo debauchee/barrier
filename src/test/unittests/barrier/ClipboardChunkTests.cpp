@@ -17,6 +17,11 @@
 
 #include "barrier/ClipboardChunk.h"
 #include "barrier/protocol_types.h"
+#include "barrier/ProtocolUtil.h"
+#include "io/IStream.h"
+#include "io/StreamBuffer.h"
+#include <algorithm>
+#include <cstring>
 
 #include "test/global/gtest.h"
 
@@ -73,4 +78,82 @@ TEST(ClipboardChunkTests, end_formatDataChunk)
     EXPECT_EQ('\0', chunk->m_chunk[6]);
 
     delete chunk;
+}
+
+namespace {
+
+class MemoryStream : public barrier::IStream {
+public:
+    void close() override {}
+    UInt32 read(void* buffer, UInt32 n) override
+    {
+        UInt32 avail = std::min(n, m_buf.getSize());
+        if (avail > 0) {
+            if (buffer != nullptr) {
+                std::memcpy(buffer, m_buf.peek(avail), avail);
+            }
+            m_buf.pop(avail);
+        }
+        return avail;
+    }
+    void write(const void* buffer, UInt32 n) override { m_buf.write(buffer, n); }
+    void flush() override {}
+    void shutdownInput() override {}
+    void shutdownOutput() override {}
+    void* getEventTarget() const override { return const_cast<MemoryStream*>(this); }
+    bool isReady() const override { return m_buf.getSize() > 0; }
+    UInt32 getSize() const override { return m_buf.getSize(); }
+
+private:
+    StreamBuffer m_buf;
+};
+
+void writeChunkPayload(MemoryStream& stream, ClipboardID id, UInt32 seq, UInt8 mark, const String& payload)
+{
+    ProtocolUtil::writef(&stream, kMsgDClipboard + 4, id, seq, mark, &payload);
+}
+
+} // namespace
+
+TEST(ClipboardChunkTests, assemble_interleavedClipboardIdsDoNotClobber)
+{
+    MemoryStream stream;
+    String cache0;
+    String cache1;
+    ClipboardID id = 0;
+    UInt32 seq = 0;
+
+    writeChunkPayload(stream, kClipboardClipboard, 1, kDataStart, "5");
+    EXPECT_EQ(kStart, ClipboardChunk::assemble(&stream, cache0, id, seq));
+    EXPECT_EQ(kClipboardClipboard, id);
+
+    writeChunkPayload(stream, kClipboardSelection, 2, kDataStart, "3");
+    EXPECT_EQ(kStart, ClipboardChunk::assemble(&stream, cache1, id, seq));
+    EXPECT_EQ(kClipboardSelection, id);
+
+    writeChunkPayload(stream, kClipboardClipboard, 1, kDataChunk, "hello");
+    EXPECT_EQ(kNotFinish, ClipboardChunk::assemble(&stream, cache0, id, seq));
+
+    writeChunkPayload(stream, kClipboardSelection, 2, kDataChunk, "xyz");
+    EXPECT_EQ(kNotFinish, ClipboardChunk::assemble(&stream, cache1, id, seq));
+
+    writeChunkPayload(stream, kClipboardClipboard, 1, kDataEnd, "");
+    EXPECT_EQ(kFinish, ClipboardChunk::assemble(&stream, cache0, id, seq));
+    EXPECT_EQ("hello", cache0);
+
+    writeChunkPayload(stream, kClipboardSelection, 2, kDataEnd, "");
+    EXPECT_EQ(kFinish, ClipboardChunk::assemble(&stream, cache1, id, seq));
+    EXPECT_EQ("xyz", cache1);
+}
+
+TEST(ClipboardChunkTests, assemble_rejectsOversizedClipboard)
+{
+    MemoryStream stream;
+    String cache;
+    ClipboardID id = 0;
+    UInt32 seq = 0;
+
+    const String hugeSize = std::to_string(ClipboardChunk::kMaxClipboardSize + 1);
+    writeChunkPayload(stream, kClipboardClipboard, 1, kDataStart, hugeSize);
+    EXPECT_EQ(kError, ClipboardChunk::assemble(&stream, cache, id, seq));
 }

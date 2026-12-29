@@ -32,6 +32,8 @@ class IOSXKeyResource;
 /*!
 A key state for OS X.
 */
+std::recursive_mutex& osxTisMutex();
+
 class OSXKeyState : public KeyState {
 public:
     typedef std::vector<KeyID> KeyIDs;

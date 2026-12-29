@@ -35,7 +35,7 @@ class HotkeyDialog : public QDialog, public Ui::HotkeyDialogBase
     public:
         const Hotkey& hotkey() const { return m_Hotkey; }
 
-    protected slots:
+    protected Q_SLOTS:
         void accept();
 
     protected:

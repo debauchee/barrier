@@ -22,6 +22,9 @@
 #include "io/IStream.h"
 #include "base/Log.h"
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <utility>
 
 size_t ClipboardChunk::s_expectedSize = 0;
 
@@ -83,6 +86,22 @@ ClipboardChunk::end(ClipboardID id, UInt32 sequence)
     return end;
 }
 
+namespace {
+
+using ClipboardStreamKey = std::pair<const barrier::IStream*, ClipboardID>;
+std::mutex& expectedSizesMutex()
+{
+    static std::mutex m;
+    return m;
+}
+std::map<ClipboardStreamKey, size_t>& expectedSizesMap()
+{
+    static std::map<ClipboardStreamKey, size_t> sizes;
+    return sizes;
+}
+
+} // namespace
+
 int
 ClipboardChunk::assemble(barrier::IStream* stream,
                     String& dataCached,
@@ -96,23 +115,62 @@ ClipboardChunk::assemble(barrier::IStream* stream,
         return kError;
     }
 
+    if (id >= kClipboardEnd) {
+        LOG((CLOG_ERR "invalid clipboard id=%u", static_cast<unsigned>(id)));
+        return kError;
+    }
+
+    const ClipboardStreamKey key{stream, id};
+
     if (mark == kDataStart) {
-        s_expectedSize = barrier::string::stringToSizeType(data);
+        const size_t expected = barrier::string::stringToSizeType(data);
+        if (expected > kMaxClipboardSize) {
+            LOG((CLOG_WARN "rejecting oversized clipboard transfer: %zu bytes (max %zu)",
+                 expected, kMaxClipboardSize));
+            dataCached.clear();
+            std::lock_guard<std::mutex> lock(expectedSizesMutex());
+            expectedSizesMap().erase(key);
+            return kError;
+        }
+        {
+            std::lock_guard<std::mutex> lock(expectedSizesMutex());
+            expectedSizesMap()[key] = expected;
+            s_expectedSize = expected;
+        }
         LOG((CLOG_DEBUG "start receiving clipboard data"));
         dataCached.clear();
         return kStart;
     }
     else if (mark == kDataChunk) {
+        if (dataCached.size() > kMaxClipboardSize ||
+            data.size() > kMaxClipboardSize - dataCached.size()) {
+            LOG((CLOG_WARN "clipboard chunk exceeded max size (%zu bytes), aborting",
+                 kMaxClipboardSize));
+            dataCached.clear();
+            std::lock_guard<std::mutex> lock(expectedSizesMutex());
+            expectedSizesMap().erase(key);
+            return kError;
+        }
         dataCached.append(data);
         return kNotFinish;
     }
     else if (mark == kDataEnd) {
-        // validate
-        if (id >= kClipboardEnd) {
-            return kError;
+        size_t expected = 0;
+        bool hasExpected = false;
+        {
+            std::lock_guard<std::mutex> lock(expectedSizesMutex());
+            auto& sizes = expectedSizesMap();
+            auto it = sizes.find(key);
+            if (it != sizes.end()) {
+                expected = it->second;
+                hasExpected = true;
+                sizes.erase(it);
+            }
+            s_expectedSize = expected;
         }
-        else if (s_expectedSize != dataCached.size()) {
-            LOG((CLOG_ERR "corrupted clipboard data, expected size=%d actual size=%d", s_expectedSize, dataCached.size()));
+        if (!hasExpected || expected != dataCached.size()) {
+            LOG((CLOG_ERR "corrupted clipboard data, expected size=%zu actual size=%zu",
+                 expected, dataCached.size()));
             return kError;
         }
         return kFinish;

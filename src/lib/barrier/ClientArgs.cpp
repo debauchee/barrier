@@ -18,6 +18,8 @@
 #include "barrier/ClientArgs.h"
 
 ClientArgs::ClientArgs() :
-    m_yscroll(0)
+    m_yscroll(0),
+    m_connectTimeout(5.0),
+    m_keepAliveTimeout(0.0)
 {
 }

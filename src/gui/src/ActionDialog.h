@@ -37,7 +37,7 @@ class ActionDialog : public QDialog, public Ui::ActionDialogBase
     public:
         ActionDialog(QWidget* parent, ServerConfig& config, Hotkey& hotkey, Action& action);
 
-    protected slots:
+    protected Q_SLOTS:
         void accept();
         void on_m_pKeySequenceWidgetHotkey_keySequenceChanged();
 

@@ -36,10 +36,10 @@ class ScreenSettingsDialog : public QDialog, public Ui::ScreenSettingsDialogBase
     public:
         ScreenSettingsDialog(QWidget* parent, Screen* pScreen = NULL);
 
-    public slots:
+    public Q_SLOTS:
         void accept();
 
-    private slots:
+    private Q_SLOTS:
         void on_m_pButtonAddAlias_clicked();
         void on_m_pButtonRemoveAlias_clicked();
         void on_m_pLineEditAlias_textChanged(const QString& text);

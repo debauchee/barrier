@@ -26,14 +26,14 @@
 #    include <unistd.h>
 #endif
 #include <netinet/in.h>
+#include <netinet/ip.h>
+#include <netinet/tcp.h>
 #include <netdb.h>
-#if !defined(TCP_NODELAY)
-#    include <netinet/tcp.h>
-#endif
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <string.h>
+#include <vector>
 
 #if HAVE_POLL
 #    include <poll.h>
@@ -83,6 +83,50 @@ inet_aton(const char* cp, struct in_addr* inp)
 }
 #endif
 
+static void
+tuneStreamSocket(int fd, int family)
+{
+    // Enable kernel-level TCP keepalive to detect half-open / sleeping peers promptly
+    int keepalive = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
+
+#if defined(TCP_KEEPIDLE)
+    int keepidle = 10;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &keepidle, sizeof(keepidle));
+#elif defined(TCP_KEEPALIVE)
+    int keepidle = 10;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &keepidle, sizeof(keepidle));
+#endif
+
+#if defined(TCP_KEEPINTVL)
+    int keepintvl = 3;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &keepintvl, sizeof(keepintvl));
+#endif
+
+#if defined(TCP_KEEPCNT)
+    int keepcnt = 3;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &keepcnt, sizeof(keepcnt));
+#endif
+
+#if defined(TCP_USER_TIMEOUT)
+    unsigned int userTimeoutMs = 15000;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &userTimeoutMs, sizeof(userTimeoutMs));
+#endif
+
+    // Hint low-latency QoS (WMM / DSCP) for interactive mouse & keyboard traffic
+#if defined(IPTOS_LOWDELAY)
+    int tos = IPTOS_LOWDELAY;
+    if (family == AF_INET) {
+        (void)setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+    }
+#if defined(IPV6_TCLASS)
+    else if (family == AF_INET6) {
+        (void)setsockopt(fd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos));
+    }
+#endif
+#endif
+}
+
 //
 // ArchNetworkBSD
 //
@@ -117,6 +161,9 @@ ArchNetworkBSD::newSocket(EAddressFamily family, ESocketType type)
             int flag = 0;
             if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &flag, sizeof(flag)) != 0)
                 throwError(errno);
+        }
+        if (type == kSTREAM) {
+            tuneStreamSocket(fd, s_family[family]);
         }
     }
     catch (...) {
@@ -245,6 +292,7 @@ ArchNetworkBSD::acceptSocket(ArchSocket s, ArchNetAddress* addr)
 
     try {
         setBlockingOnSocket(fd, false);
+        tuneStreamSocket(fd, (*addr)->m_addr.ss_family);
     }
     catch (...) {
         close(fd);
@@ -299,8 +347,15 @@ ArchNetworkBSD::pollSocket(PollEntry pe[], int num, double timeout)
         return 0;
     }
 
-    // allocate space for translated query
-    struct pollfd* pfd = new struct pollfd[1 + num];
+    // use stack buffer for typical socket counts to avoid per-poll heap allocations
+    constexpr int kStackPollFds = 16;
+    struct pollfd stackPfd[kStackPollFds];
+    std::vector<struct pollfd> heapPfd;
+    struct pollfd* pfd = stackPfd;
+    if (1 + num > kStackPollFds) {
+        heapPfd.resize(static_cast<size_t>(1 + num));
+        pfd = heapPfd.data();
+    }
 
     // translate query
     for (int i = 0; i < num; ++i) {
@@ -348,10 +403,8 @@ ArchNetworkBSD::pollSocket(PollEntry pe[], int num, double timeout)
         if (errno == EINTR) {
             // interrupted system call
             ARCH->testCancelThread();
-            delete[] pfd;
             return 0;
         }
-        delete[] pfd;
         throwError(errno);
     }
 
@@ -372,7 +425,6 @@ ArchNetworkBSD::pollSocket(PollEntry pe[], int num, double timeout)
         }
     }
 
-    delete[] pfd;
     return n;
 }
 

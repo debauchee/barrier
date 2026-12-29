@@ -29,7 +29,10 @@ AboutDialog::AboutDialog(QWidget* parent, const QString& barrierApp) :
 
 	m_versionChecker.setApp(barrierApp);
 	QString version = m_versionChecker.getVersion();
-	version = version + '-' + BARRIER_VERSION_STAGE;
+	const QString stage = QStringLiteral(BARRIER_VERSION_STAGE);
+	if (!stage.isEmpty() && stage != QStringLiteral("release") && !version.contains(stage)) {
+		version = version + '-' + stage;
+	}
 #ifdef BARRIER_REVISION
     version +=  '-';
     version += BARRIER_REVISION;
@@ -38,7 +41,7 @@ AboutDialog::AboutDialog(QWidget* parent, const QString& barrierApp) :
 
 	QString buildDateString = QString::fromLocal8Bit(__DATE__).simplified();
 	QDate buildDate = QLocale("en_US").toDate(buildDateString, "MMM d yyyy");
-	m_pLabelBuildDate->setText(buildDate.toString(Qt::SystemLocaleLongDate));
+	m_pLabelBuildDate->setText(QLocale::system().toString(buildDate, QLocale::LongFormat));
 
 	// change default size based on os
 #if defined(Q_OS_MAC)

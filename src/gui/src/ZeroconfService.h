@@ -36,7 +36,7 @@ public:
     ZeroconfService(MainWindow* mainWindow);
     ~ZeroconfService();
 
-private slots:
+private Q_SLOTS:
     void serverDetected(const QList<ZeroconfRecord>& list);
     void clientDetected(const QList<ZeroconfRecord>& list);
     void errorHandle(DNSServiceErrorType errorCode);

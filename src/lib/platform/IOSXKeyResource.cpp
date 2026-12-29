@@ -16,6 +16,7 @@
  */
 
 #include "platform/IOSXKeyResource.h"
+#include "platform/OSXKeyState.h"
 
 #include <Carbon/Carbon.h>
 
@@ -114,11 +115,21 @@ IOSXKeyResource::getKeyID(UInt8 c)
         str[0] = static_cast<char>(c);
         str[1] = 0;
 
-        // get current keyboard script
-        TISInputSourceRef isref = TISCopyCurrentKeyboardInputSource();
-        CFArrayRef langs = (CFArrayRef) TISGetInputSourceProperty(isref, kTISPropertyInputSourceLanguages);
-        CFStringEncoding encoding = CFStringConvertIANACharSetNameToEncoding(
-                                        (CFStringRef)CFArrayGetValueAtIndex(langs, 0));
+        // get current keyboard script (TIS APIs are not thread-safe)
+        CFStringEncoding encoding = kCFStringEncodingUTF8;
+        {
+            std::lock_guard<std::recursive_mutex> tisLock(osxTisMutex());
+            TISInputSourceRef isref = TISCopyCurrentKeyboardInputSource();
+            if (isref != NULL) {
+                CFArrayRef langs = (CFArrayRef) TISGetInputSourceProperty(
+                    isref, kTISPropertyInputSourceLanguages);
+                if (langs != NULL && CFArrayGetCount(langs) > 0) {
+                    encoding = CFStringConvertIANACharSetNameToEncoding(
+                        (CFStringRef)CFArrayGetValueAtIndex(langs, 0));
+                }
+                CFRelease(isref);
+            }
+        }
         // convert to unicode
         CFStringRef cfString =
             CFStringCreateWithCStringNoCopy(

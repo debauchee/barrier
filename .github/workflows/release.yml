@@ -1,0 +1,351 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version override (e.g. 2.6.0). Leave empty to derive from tag or commit.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version_raw: ${{ steps.ver.outputs.raw }}
+      tag_name: ${{ steps.ver.outputs.tag }}
+      major: ${{ steps.ver.outputs.major }}
+      minor: ${{ steps.ver.outputs.minor }}
+      patch: ${{ steps.ver.outputs.patch }}
+      stage: ${{ steps.ver.outputs.stage }}
+    steps:
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            RAW="${{ github.event.inputs.version }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RAW="${GITHUB_REF#refs/tags/v}"
+          else
+            RAW="2.6.0-dev.${GITHUB_SHA::7}"
+          fi
+          BASE="${RAW%%-*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+          MAJOR="${MAJOR:-2}"
+          MINOR="${MINOR:-6}"
+          PATCH="${PATCH:-0}"
+          if [[ "$RAW" == *-* ]]; then
+            STAGE="${RAW#*-}"
+          else
+            STAGE="release"
+          fi
+          echo "raw=${RAW}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${RAW}" >> "$GITHUB_OUTPUT"
+          echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "minor=${MINOR}" >> "$GITHUB_OUTPUT"
+          echo "patch=${PATCH}" >> "$GITHUB_OUTPUT"
+          echo "stage=${STAGE}" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Build Linux (${{ matrix.arch }} / Qt6 / Wayland + X11)
+    runs-on: ${{ matrix.runner }}
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build pkg-config file fuse libfuse2 \
+            qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-wayland \
+            libssl-dev libcurl4-openssl-dev \
+            libavahi-compat-libdnssd-dev \
+            libx11-dev libxtst-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev \
+            libei-dev meson libglib2.0-dev libxkbcommon-dev libpng-dev \
+            libgtest-dev libgmock-dev
+
+      - name: Build static libportal 0.11.0 (full Wayland InputCapture + Clipboard + RestoreToken)
+        run: |
+          curl -fSL -o /tmp/libportal-0.11.0.tar.gz \
+            https://github.com/flatpak/libportal/archive/refs/tags/0.11.0.tar.gz
+          tar -xzf /tmp/libportal-0.11.0.tar.gz -C /tmp
+          meson setup /tmp/libportal-build /tmp/libportal-0.11.0 \
+            --prefix=/opt/libportal \
+            --libdir=lib \
+            -Ddefault_library=static \
+            -Dbackend-gtk3=disabled \
+            -Dbackend-gtk4=disabled \
+            -Dbackend-qt5=disabled \
+            -Dbackend-qt6=disabled \
+            -Dintrospection=false \
+            -Dvapi=false \
+            -Ddocs=false \
+            -Dtests=false \
+            -Dportal-tests=false
+          ninja -C /tmp/libportal-build
+          sudo ninja -C /tmp/libportal-build install
+          PKG_CONFIG_PATH=/opt/libportal/lib/pkgconfig pkg-config --modversion libportal
+
+      - name: Configure
+        env:
+          PKG_CONFIG_PATH: /opt/libportal/lib/pkgconfig
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DBARRIER_VERSION_MAJOR=${{ needs.resolve-version.outputs.major }} \
+            -DBARRIER_VERSION_MINOR=${{ needs.resolve-version.outputs.minor }} \
+            -DBARRIER_VERSION_PATCH=${{ needs.resolve-version.outputs.patch }} \
+            -DBARRIER_VERSION_STAGE=${{ needs.resolve-version.outputs.stage }} \
+            -DBARRIER_USE_EXTERNAL_GTEST=ON \
+            -DBARRIER_BUILD_GUI=ON \
+            -DBARRIER_BUILD_LIBEI=ON \
+            -DBARRIER_REQUIRE_FULL_WAYLAND=ON \
+            -DBARRIER_BUILD_TESTS=ON
+
+      - name: Build & Test
+        run: |
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Package .deb, .tar.gz, and AppImage
+        run: |
+          RAW="${{ needs.resolve-version.outputs.version_raw }}"
+          ARCH="${{ matrix.arch }}"
+          mkdir -p release-assets
+          cpack --config build/CPackConfig.cmake -G "DEB;TGZ" -B release-assets
+          rm -rf release-assets/_CPack_Packages
+          # Disambiguate TGZ filename across x86_64 and aarch64
+          for tgz in release-assets/barrier-*-Linux.tar.gz; do
+            if [ -f "$tgz" ]; then
+              mv "$tgz" "release-assets/barrier-${RAW}-linux-${ARCH}.tar.gz"
+            fi
+          done
+          DESTDIR="$PWD/AppDir" cmake --install build
+          curl -fSL -o "linuxdeploy-${ARCH}.AppImage" \
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${ARCH}.AppImage"
+          curl -fSL -o "linuxdeploy-plugin-qt-${ARCH}.AppImage" \
+            "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${ARCH}.AppImage"
+          chmod +x "linuxdeploy-${ARCH}.AppImage" "linuxdeploy-plugin-qt-${ARCH}.AppImage"
+          export QMAKE="$(command -v qmake6 || echo /usr/lib/qt6/bin/qmake)"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export EXTRA_QT_PLUGINS="wayland-graphics-integration-client;wayland-decoration-client;platforms"
+          export VERSION="${RAW}"
+          "./linuxdeploy-${ARCH}.AppImage" \
+            --appdir AppDir \
+            --desktop-file AppDir/usr/share/applications/barrier.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/barrier.svg \
+            --executable AppDir/usr/bin/barriers \
+            --executable AppDir/usr/bin/barrierc \
+            --plugin qt \
+            --output appimage
+          mv Barrier-*.AppImage "release-assets/barrier-${RAW}-linux-${ARCH}.AppImage"
+          ls -lh release-assets/
+
+      - name: Upload Linux assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-linux-${{ matrix.arch }}
+          path: release-assets/*
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }} / Qt6)
+    runs-on: ${{ matrix.runner }}
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: 'mac'
+          target: 'desktop'
+          arch: 'clang_64'
+
+      - name: Install dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install ninja openssl@3 googletest
+
+      - name: Configure, Build & Test
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          GTEST_PREFIX="$(brew --prefix googletest)"
+          export PATH="${Qt6_DIR}/bin:${PATH}"
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${Qt6_DIR};${GTEST_PREFIX}" \
+            -DOPENSSL_ROOT_DIR="${OPENSSL_PREFIX}" \
+            -DBARRIER_VERSION_MAJOR="${{ needs.resolve-version.outputs.major }}" \
+            -DBARRIER_VERSION_MINOR="${{ needs.resolve-version.outputs.minor }}" \
+            -DBARRIER_VERSION_PATCH="${{ needs.resolve-version.outputs.patch }}" \
+            -DBARRIER_VERSION_STAGE="${{ needs.resolve-version.outputs.stage }}" \
+            -DBARRIER_USE_EXTERNAL_GTEST=ON \
+            -DBARRIER_BUILD_GUI=ON \
+            -DBARRIER_BUILD_TESTS=ON
+          cmake --build build --parallel
+          lipo -archs build/bin/barrier | grep -qw "${{ matrix.arch }}"
+          ctest --test-dir build --output-on-failure
+
+      - name: Package macOS .dmg
+        run: |
+          RAW="${{ needs.resolve-version.outputs.version_raw }}"
+          ARCH="${{ matrix.arch }}"
+          mkdir -p release-assets
+          BUILT_DMG="$(find build/bundle -maxdepth 2 -name 'Barrier-*.dmg' | head -n 1)"
+          if [ -n "$BUILT_DMG" ]; then
+            cp "$BUILT_DMG" "release-assets/barrier-${RAW}-macos-${ARCH}.dmg"
+          else
+            mkdir -p stage-mac
+            cmake --install build --prefix "$PWD/stage-mac"
+            APP_BUNDLE="$(find "$PWD/stage-mac" -maxdepth 3 -name 'Barrier.app' | head -n 1)"
+            if [ -n "$APP_BUNDLE" ]; then
+              "${Qt6_DIR}/bin/macdeployqt" "$APP_BUNDLE"
+              codesign --force --deep --sign - "$APP_BUNDLE"
+              hdiutil create -volname "Barrier" -srcfolder "$APP_BUNDLE" -ov -format UDZO "release-assets/barrier-${RAW}-macos-${ARCH}.dmg"
+            else
+              tar -czf "release-assets/barrier-${RAW}-macos-${ARCH}.tar.gz" -C build/bin .
+            fi
+          fi
+          ls -lh release-assets/
+
+      - name: Upload macOS assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos-${{ matrix.arch }}
+          path: release-assets/*
+
+  build-windows:
+    name: Build Windows (x64 / MSVC / Qt6)
+    runs-on: windows-latest
+    needs: resolve-version
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+
+      - name: Install OpenSSL and GTest
+        shell: pwsh
+        run: |
+          choco install ninja -y --no-progress
+          vcpkg install openssl:x64-windows gtest:x64-windows
+
+      - name: Configure, Build & Test
+        shell: pwsh
+        run: |
+          $vcpkgToolchain = "$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkgToolchain" `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DBARRIER_VERSION_MAJOR="${{ needs.resolve-version.outputs.major }}" `
+            -DBARRIER_VERSION_MINOR="${{ needs.resolve-version.outputs.minor }}" `
+            -DBARRIER_VERSION_PATCH="${{ needs.resolve-version.outputs.patch }}" `
+            -DBARRIER_VERSION_STAGE="${{ needs.resolve-version.outputs.stage }}" `
+            -DBARRIER_USE_EXTERNAL_GTEST=ON `
+            -DBARRIER_BUILD_GUI=ON `
+            -DBARRIER_BUILD_TESTS=ON
+          cmake --build build --parallel
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin;$env:PATH"
+          ctest --test-dir build --output-on-failure
+
+      - name: Package Windows portable .zip and NSIS installer (.exe)
+        shell: pwsh
+        run: |
+          $raw = "${{ needs.resolve-version.outputs.version_raw }}"
+          $pkgDir = "pkg-win/barrier-$raw-windows-x64"
+          New-Item -ItemType Directory -Force -Path $pkgDir, "release-assets" | Out-Null
+          Copy-Item build/bin/barrier.exe, build/bin/barriers.exe, build/bin/barrierc.exe $pkgDir/
+          Copy-Item "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin/libssl-3-x64.dll", "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin/libcrypto-3-x64.dll" $pkgDir/ -ErrorAction SilentlyContinue
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --compiler-runtime "$pkgDir/barrier.exe"
+          if ($env:VCToolsRedistDir) {
+            $crtDir = Get-ChildItem -Path "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($crtDir) {
+              Copy-Item "$($crtDir.FullName)\vcruntime140.dll", "$($crtDir.FullName)\vcruntime140_1.dll", "$($crtDir.FullName)\msvcp140.dll" $pkgDir/ -ErrorAction SilentlyContinue
+            }
+          }
+          Compress-Archive -Path "$pkgDir/*" -DestinationPath "release-assets/barrier-$raw-windows-x64.zip"
+
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          $repoRoot = (Get-Location).Path
+          $stageAbs = (Resolve-Path $pkgDir).Path
+          $outAbs = Join-Path (Resolve-Path "release-assets").Path "barrier-$raw-windows-x64-setup.exe"
+          & $makensis /DAPP_VERSION="$raw" /DSTAGE_DIR="$stageAbs" /DREPO_ROOT="$repoRoot" /DOUTPUT_FILE="$outAbs" dist/nsis/barrier.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-ChildItem release-assets
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows-x64
+          path: release-assets/*
+
+  publish-release:
+    name: Publish Cross-Platform GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [resolve-version, build-linux, build-macos, build-windows]
+    steps:
+      - name: Download all platform assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-assets-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          rm -rf _CPack_Packages
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-version.outputs.tag_name }}
+          name: "Barrier ${{ needs.resolve-version.outputs.tag_name }}"
+          generate_release_notes: true
+          files: release-assets/*

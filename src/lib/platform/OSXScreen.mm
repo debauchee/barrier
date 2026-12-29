@@ -1,3 +1,4 @@
+#include <cmath>
 /*
  * barrier -- mouse and keyboard sharing utility
  * Copyright (C) 2012-2016 Symless Ltd.
@@ -668,17 +669,29 @@ OSXScreen::fakeMouseRelativeMove(SInt32 dx, SInt32 dy) const
 void
 OSXScreen::fakeMouseWheel(SInt32 xDelta, SInt32 yDelta) const
 {
-	if (xDelta != 0 || yDelta != 0) {
-		// create a scroll event, post it and release it.  not sure if kCGScrollEventUnitLine
-		// is the right choice here over kCGScrollEventUnitPixel
+	if (xDelta == 0 && yDelta == 0) {
+		return;
+	}
+
+	// Accumulate fractional scroll deltas so smooth sub-click scroll events
+	// (e.g. from Wayland libei hosts) are not truncated to zero.
+	m_xScrollRemainder += 3.0 * static_cast<double>(xDelta) / 120.0;
+	m_yScrollRemainder += 3.0 * static_cast<double>(yDelta) / 120.0;
+
+	const SInt32 linesX = static_cast<SInt32>(std::trunc(m_xScrollRemainder));
+	const SInt32 linesY = static_cast<SInt32>(std::trunc(m_yScrollRemainder));
+	m_xScrollRemainder -= linesX;
+	m_yScrollRemainder -= linesY;
+
+	if (linesX != 0 || linesY != 0) {
 		CGEventRef scrollEvent = CGEventCreateScrollWheelEvent(
 			NULL, kCGScrollEventUnitLine, 2,
-			mapScrollWheelFromBarrier(yDelta),
-			-mapScrollWheelFromBarrier(xDelta));
+			linesY,
+			-linesX);
 
-        // Fix for sticky keys
-        CGEventFlags modifiers = m_keyState->getModifierStateAsOSXFlags();
-        CGEventSetFlags(scrollEvent, modifiers);
+		// Fix for sticky keys
+		CGEventFlags modifiers = m_keyState->getModifierStateAsOSXFlags();
+		CGEventSetFlags(scrollEvent, modifiers);
 
 		CGEventPost(kCGHIDEventTap, scrollEvent);
 		CFRelease(scrollEvent);
@@ -1943,7 +1956,7 @@ OSXScreen::handleCGInputEvent(CGEventTapProxy proxy,
 			return event;
 			break;
 		case kCGEventScrollWheel:
-			screen->onMouseWheel(screen->mapScrollWheelToBarrier(
+			screen->onMouseWheel(-screen->mapScrollWheelToBarrier(
 								 CGEventGetIntegerValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2) / 65536.0f),
 								 screen->mapScrollWheelToBarrier(
 								 CGEventGetIntegerValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1) / 65536.0f));

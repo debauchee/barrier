@@ -56,11 +56,26 @@ void QBarrierApplication::switchTranslator(QString lang)
     {
         removeTranslator(m_Translator);
         delete m_Translator;
+        m_Translator = NULL;
     }
 
-    QResource locale(":/res/lang/gui_" + lang + ".qm");
+    QString normalized = lang.trimmed();
+    normalized.replace('_', '-');
+
+    QString resourcePath = ":/res/lang/gui_" + normalized + ".qm";
+    if (!QResource(resourcePath).isValid() && normalized.contains('-')) {
+        const QString baseLang = normalized.section('-', 0, 0);
+        const QString fallbackPath = ":/res/lang/gui_" + baseLang + ".qm";
+        if (QResource(fallbackPath).isValid()) {
+            resourcePath = fallbackPath;
+        }
+    }
+
+    QResource locale(resourcePath);
     m_Translator = new QTranslator();
-    m_Translator->load(locale.data(), locale.size());
+    if (locale.isValid()) {
+        m_Translator->load(locale.data(), locale.size());
+    }
     installTranslator(m_Translator);
 }
 

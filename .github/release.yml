@@ -1,0 +1,22 @@
+changelog:
+  categories:
+    - title: "Wayland & Desktop Integration"
+      labels:
+        - wayland
+        - ui
+    - title: "Security & Networking"
+      labels:
+        - security
+        - network
+    - title: "Cross-Platform & Packaging"
+      labels:
+        - cross-platform
+        - packaging
+        - ci
+    - title: "Bug Fixes"
+      labels:
+        - bug
+        - fix
+    - title: "Other Changes"
+      labels:
+        - "*"

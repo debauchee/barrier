@@ -84,7 +84,7 @@ void ScreenSetupView::remove(const QModelIndex& index)
     Screen& screen = model()->screen(index);
     if (!screen.isNull()) {
         screen = Screen();
-        emit dataChanged(index, index);
+        Q_EMIT dataChanged(index, index);
     }
 }
 
@@ -216,12 +216,11 @@ void ScreenSetupView::startDrag(Qt::DropActions)
     }
 }
 
-QStyleOptionViewItem ScreenSetupView::viewOptions() const
+void ScreenSetupView::initViewItemOption(QStyleOptionViewItem* option) const
 {
-    QStyleOptionViewItem option = QTableView::viewOptions();
-    option.showDecorationSelected = true;
-    option.decorationPosition = QStyleOptionViewItem::Top;
-    option.displayAlignment = Qt::AlignCenter;
-    option.textElideMode = Qt::ElideMiddle;
-    return option;
+    QTableView::initViewItemOption(option);
+    option->showDecorationSelected = true;
+    option->decorationPosition = QStyleOptionViewItem::Top;
+    option->displayAlignment = Qt::AlignCenter;
+    option->textElideMode = Qt::ElideMiddle;
 }

@@ -115,6 +115,8 @@ public:
 
 private:
     void handleScreenSwitched(const Event&, void*  data);
+    void handleLockCursorControl(const Event& event, void*);
+    void startStdinControlThread();
 };
 
 // configuration file name

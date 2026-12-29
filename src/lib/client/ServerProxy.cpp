@@ -51,6 +51,7 @@ ServerProxy::ServerProxy(Client* client, barrier::IStream* stream, IEventQueue* 
     m_dyMouse(0),
     m_ignoreMouse(false),
     m_keepAliveAlarm(0.0),
+    m_keepAliveTimeoutOverride(0.0),
     m_keepAliveAlarmTimer(NULL),
     m_parser(&ServerProxy::parseHandshakeMessage),
     m_events(events)
@@ -103,9 +104,24 @@ ServerProxy::resetKeepAliveAlarm()
 }
 
 void
+ServerProxy::setKeepAliveTimeoutOverride(double timeoutSeconds)
+{
+    m_keepAliveTimeoutOverride = timeoutSeconds;
+    if (m_keepAliveTimeoutOverride > 0.0 && m_keepAliveAlarm > 0.0) {
+        m_keepAliveAlarm = m_keepAliveTimeoutOverride;
+        resetKeepAliveAlarm();
+    }
+}
+
+void
 ServerProxy::setKeepAliveRate(double rate)
 {
-    m_keepAliveAlarm = rate * kKeepAlivesUntilDeath;
+    if (rate > 0.0 && m_keepAliveTimeoutOverride > 0.0) {
+        m_keepAliveAlarm = m_keepAliveTimeoutOverride;
+    }
+    else {
+        m_keepAliveAlarm = rate * kKeepAlivesUntilDeath;
+    }
     resetKeepAliveAlarm();
 }
 

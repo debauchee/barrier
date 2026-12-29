@@ -133,6 +133,13 @@
         </property>
        </widget>
       </item>
+      <item row="6" column="0">
+       <widget class="QCheckBox" name="m_pCheckBoxLaunchOnLogin">
+        <property name="text">
+         <string>Start Barrier on system &amp;login</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
@@ -199,6 +206,77 @@
        <widget class="QCheckBox" name="checkbox_require_client_certificate">
         <property name="text">
          <string>Require client certificate</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="m_pLabelConnectTimeout">
+        <property name="text">
+         <string>Connect timeout:</string>
+        </property>
+        <property name="buddy">
+         <cstring>m_pSpinBoxConnectTimeout</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="1">
+       <widget class="QSpinBox" name="m_pSpinBoxConnectTimeout">
+        <property name="toolTip">
+         <string>Client connection handshake timeout in seconds (1-60).</string>
+        </property>
+        <property name="suffix">
+         <string> s</string>
+        </property>
+        <property name="minimum">
+         <number>1</number>
+        </property>
+        <property name="maximum">
+         <number>60</number>
+        </property>
+        <property name="value">
+         <number>5</number>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="m_pLabelKeepAliveTimeout">
+        <property name="text">
+         <string>Keepalive timeout:</string>
+        </property>
+        <property name="buddy">
+         <cstring>m_pSpinBoxKeepAliveTimeout</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="1">
+       <widget class="QSpinBox" name="m_pSpinBoxKeepAliveTimeout">
+        <property name="toolTip">
+         <string>Override client dead-peer keepalive timeout in seconds (3-300). Set to Default to use server heartbeat (9 s).</string>
+        </property>
+        <property name="specialValueText">
+         <string>Default</string>
+        </property>
+        <property name="suffix">
+         <string> s</string>
+        </property>
+        <property name="minimum">
+         <number>0</number>
+        </property>
+        <property name="maximum">
+         <number>300</number>
+        </property>
+        <property name="value">
+         <number>0</number>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0" colspan="2">
+       <widget class="QPushButton" name="m_pButtonResetWaylandTokens">
+        <property name="toolTip">
+         <string>Clear saved Wayland xdg-desktop-portal restore tokens so the desktop permission dialog will be prompted again on next start.</string>
+        </property>
+        <property name="text">
+         <string>Reset Wayland permissions...</string>
         </property>
        </widget>
       </item>
@@ -337,6 +415,7 @@
   <tabstop>m_pCheckBoxMinimizeToTray</tabstop>
   <tabstop>m_pCheckBoxAutoHide</tabstop>
   <tabstop>m_pCheckBoxAutoStart</tabstop>
+  <tabstop>m_pCheckBoxLaunchOnLogin</tabstop>
   <tabstop>m_pSpinBoxPort</tabstop>
   <tabstop>m_pLineEditInterface</tabstop>
   <tabstop>m_pCheckBoxEnableCrypto</tabstop>

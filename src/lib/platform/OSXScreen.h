@@ -262,6 +262,8 @@ private:
     // mouse state
     mutable SInt32        m_xCursor, m_yCursor;
     mutable bool        m_cursorPosValid;
+    mutable double      m_xScrollRemainder = 0.0;
+    mutable double      m_yScrollRemainder = 0.0;
 
     /* FIXME: this data structure is explicitly marked mutable due
        to a need to track the state of buttons since the remote

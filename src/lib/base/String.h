@@ -19,6 +19,7 @@
 #pragma once
 
 #include "common/common.h"
+#include <cstdint>
 #include "common/stdstring.h"
 
 #include <stdarg.h>

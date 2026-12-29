@@ -330,8 +330,7 @@ TCPSocket::init()
 TCPSocket::EJobResult
 TCPSocket::doRead()
 {
-    UInt8 buffer[4096];
-    memset(buffer, 0, sizeof(buffer));
+    UInt8 buffer[16384];
     size_t bytesRead = 0;
 
     bytesRead = ARCH->readSocket(m_socket, buffer, sizeof(buffer));

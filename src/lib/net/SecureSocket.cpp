@@ -391,24 +391,26 @@ SecureSocket::initContext(bool server)
         showSecureLibInfo();
     }
 
-    // SSLv23_method uses TLSv1, with the ability to fall back to SSLv3
     if (server) {
-        method = SSLv23_server_method();
+        method = TLS_server_method();
     }
     else {
-        method = SSLv23_client_method();
+        method = TLS_client_method();
     }
 
     // create new context from method
-    SSL_METHOD* m = const_cast<SSL_METHOD*>(method);
-    m_ssl->m_context = SSL_CTX_new(m);
-
-    // drop SSLv3 support
-    SSL_CTX_set_options(m_ssl->m_context, SSL_OP_NO_SSLv3);
+    m_ssl->m_context = SSL_CTX_new(method);
 
     if (m_ssl->m_context == NULL) {
         showError("");
+        return;
     }
+
+    // enforce TLS 1.2 or higher and harden TLS options/buffer handling
+    SSL_CTX_set_min_proto_version(m_ssl->m_context, TLS1_2_VERSION);
+    SSL_CTX_set_options(m_ssl->m_context, SSL_OP_NO_COMPRESSION);
+    SSL_CTX_set_mode(m_ssl->m_context,
+                     SSL_MODE_RELEASE_BUFFERS | SSL_MODE_ENABLE_PARTIAL_WRITE);
 
     if (security_level_ == ConnectionSecurityLevel::ENCRYPTED_AUTHENTICATED) {
         // We want to ask for peer certificate, but not verify it. If we don't ask for peer
@@ -448,11 +450,11 @@ SecureSocket::secureAccept(int socket)
     checkResult(r, secure_accept_retry_);
 
     if (isFatal()) {
-        // tell user and sleep so the socket isn't hammered.
+        // Do not sleep on the SocketMultiplexer I/O thread; blocking here freezes
+        // active clients during failed handshakes or port scans.
         LOG((CLOG_ERR "failed to accept secure socket"));
         LOG((CLOG_INFO "client connection may not be secure"));
         m_secureReady = false;
-        ARCH->sleep(1);
         secure_accept_retry_ = 0;
         return -1; // Failed, error out
     }

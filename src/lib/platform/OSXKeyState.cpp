@@ -140,6 +140,12 @@ static const KeyEntry    s_controlKeys[] = {
 // OSXKeyState
 //
 
+std::recursive_mutex& osxTisMutex()
+{
+    static std::recursive_mutex s_tisMutex;
+    return s_tisMutex;
+}
+
 OSXKeyState::OSXKeyState(IEventQueue* events) :
     KeyState(events)
 {
@@ -262,12 +268,17 @@ OSXKeyState::mapKeyFromEvent(KeyIDs& ids,
         return mapVirtualKeyToKeyButton(vkCode);
     }
 
-    // get keyboard info
+    // get keyboard info (TIS APIs are not thread-safe)
+    std::lock_guard<std::recursive_mutex> tisLock(osxTisMutex());
     TISInputSourceRef currentKeyboardLayout = TISCopyCurrentKeyboardLayoutInputSource();
 
     if (currentKeyboardLayout == NULL) {
         return kKeyNone;
     }
+    struct CFSourceGuard {
+        TISInputSourceRef ref;
+        ~CFSourceGuard() { if (ref != NULL) CFRelease(ref); }
+    } layoutGuard{currentKeyboardLayout};
 
     // get the event modifiers and remove the command and control
     // keys.  note if we used them though.
@@ -300,7 +311,9 @@ OSXKeyState::mapKeyFromEvent(KeyIDs& ids,
     // translate via uchr resource
     CFDataRef ref = (CFDataRef) TISGetInputSourceProperty(currentKeyboardLayout,
                                 kTISPropertyUnicodeKeyLayoutData);
-    const UCKeyboardLayout* layout = (const UCKeyboardLayout*) CFDataGetBytePtr(ref);
+    const UCKeyboardLayout* layout = (ref != NULL)
+        ? (const UCKeyboardLayout*) CFDataGetBytePtr(ref)
+        : NULL;
     const bool layoutValid = (layout != NULL);
 
     if (layoutValid) {
@@ -407,9 +420,14 @@ OSXKeyState::pollActiveModifiers() const
 SInt32
 OSXKeyState::pollActiveGroup() const
 {
+    std::lock_guard<std::recursive_mutex> tisLock(osxTisMutex());
     TISInputSourceRef keyboardLayout = TISCopyCurrentKeyboardLayoutInputSource();
+    if (keyboardLayout == NULL) {
+        return 0;
+    }
     CFDataRef id = (CFDataRef)TISGetInputSourceProperty(
                         keyboardLayout, kTISPropertyInputSourceID);
+    CFRelease(keyboardLayout);
 
     GroupMap::const_iterator i = m_groupMap.find(id);
     if (i != m_groupMap.end()) {
@@ -439,6 +457,7 @@ OSXKeyState::pollPressedKeys(KeyButtonSet& pressedKeys) const
 void
 OSXKeyState::getKeyMap(barrier::KeyMap& keyMap)
 {
+    std::lock_guard<std::recursive_mutex> tisLock(osxTisMutex());
     // update keyboard groups
     if (getGroups(m_groups)) {
         m_groupMap.clear();
@@ -845,6 +864,7 @@ OSXKeyState::handleModifierKey(void* target,
 bool
 OSXKeyState::getGroups(GroupList& groups) const
 {
+    std::lock_guard<std::recursive_mutex> tisLock(osxTisMutex());
     CFIndex n;
     bool gotLayouts = false;
 
@@ -877,6 +897,7 @@ OSXKeyState::getGroups(GroupList& groups) const
 void
 OSXKeyState::setGroup(SInt32 group)
 {
+    std::lock_guard<std::recursive_mutex> tisLock(osxTisMutex());
     TISSetInputMethodKeyboardLayoutOverride(m_groups[group]);
 }
 

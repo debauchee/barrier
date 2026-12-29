@@ -1,3 +1,4 @@
+#include <QRegularExpression>
 /*
  * barrier -- mouse and keyboard sharing utility
  * Copyright (C) 2013-2016 Symless Ltd.
@@ -102,9 +103,10 @@ QString getOSInformation()
         CommandProcess cp("/bin/cat", arguments);
         QString output = cp.run();
 
-        QRegExp resultRegex(".*PRETTY_NAME=\"([^\"]+)\".*");
-        if (resultRegex.exactMatch(output)) {
-            result = resultRegex.cap(1);
+        static const QRegularExpression resultRegex("PRETTY_NAME=\"([^\"]+)\"");
+        const auto match = resultRegex.match(output);
+        if (match.hasMatch()) {
+            result = match.captured(1);
         }
     } catch (...) {
     }

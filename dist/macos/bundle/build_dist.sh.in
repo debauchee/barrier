@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # Use the same verbose variable as CMake
-[ "$VERBOSE" = "1" ] && set -x
+[ "${VERBOSE:-0}" = "1" ] && set -x
 
 # Exit on unset variables or pipe errors
 set -uo pipefail
@@ -13,11 +13,18 @@ B_BUILDTYPE="@CMAKE_BUILD_TYPE@"
 B_BARRIERC="Barrier.app/Contents/MacOS/barrierc"
 B_BARRIERS="Barrier.app/Contents/MacOS/barriers"
 
-# Colorized output
-info() { tput bold; echo "$@"; tput sgr0 ; }
-error() { tput bold; tput setaf 1; echo "$@"; tput sgr0 ; }
-success() { tput bold; tput setaf 2; echo "$@"; tput sgr0 ; }
-warn() { tput bold; tput setaf 3; echo "$@"; tput sgr0 ; }
+# Colorized output (safe when $TERM is unset in CI)
+if [ -t 1 ] && [ -n "${TERM:-}" ]; then
+    info() { tput bold; echo "$@"; tput sgr0 ; }
+    error() { tput bold; tput setaf 1; echo "$@"; tput sgr0 ; }
+    success() { tput bold; tput setaf 2; echo "$@"; tput sgr0 ; }
+    warn() { tput bold; tput setaf 3; echo "$@"; tput sgr0 ; }
+else
+    info() { echo "INFO: $@"; }
+    error() { echo "ERROR: $@" >&2; }
+    success() { echo "SUCCESS: $@"; }
+    warn() { echo "WARN: $@"; }
+fi
 
 info "Checking for bundle contents"
 if [ ! -d "Barrier.app/Contents" ]; then
@@ -35,33 +42,55 @@ info "Copying binaries into bundle"
 # Copy the folder instead of globbing unquoted path
 cp -r "$B_BINDIR" "$B_MACOS" || exit 1
 
-# Check for macdeployqt on MacPorts
-if which -s port ; then
-    info "MacPorts found, searching for macdeployqt"
-    DEPLOYQT="$(port contents qt5-qttools | grep --only --max-count 1 '/.*macdeployqt')"
-    if [ ! -x "$DEPLOYQT" ]; then
-        error "Please install package qt5-qttools"
-        exit 1
-    fi
+DEPLOYQT=""
+
+# 1. Check PATH first
+if command -v macdeployqt >/dev/null 2>&1; then
+    DEPLOYQT="$(command -v macdeployqt)"
 fi
 
-# Check for macdeployqt on Homebrew
-if which -s brew ; then
+# 2. Check Homebrew (Qt6 preferred, fallback to qt / qt@5)
+if [ -z "$DEPLOYQT" ] && command -v brew >/dev/null 2>&1; then
     info "Homebrew found, searching for macdeployqt"
-    DEPLOYQT="$(brew list qt@5 | grep --only '/.*macdeployqt' | head -1)"
-    if [ ! -x "$DEPLOYQT" ]; then
-        error "Please install package qt"
-        exit 1
-    fi
+    for pkg in qt@6 qt qt@5; do
+        prefix="$(brew --prefix "$pkg" 2>/dev/null || true)"
+        if [ -n "$prefix" ] && [ -x "$prefix/bin/macdeployqt" ]; then
+            DEPLOYQT="$prefix/bin/macdeployqt"
+            break
+        fi
+    done
 fi
 
-# Use macdeployqt to include libraries and create dmg
+# 3. Check MacPorts
+if [ -z "$DEPLOYQT" ] && command -v port >/dev/null 2>&1; then
+    info "MacPorts found, searching for macdeployqt"
+    for pkg in qt6-qttools qt5-qttools; do
+        candidate="$(port contents "$pkg" 2>/dev/null | grep --only-matching --max-count=1 '/.*macdeployqt' || true)"
+        if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+            DEPLOYQT="$candidate"
+            break
+        fi
+    done
+fi
+
+if [ -z "$DEPLOYQT" ] || [ ! -x "$DEPLOYQT" ]; then
+    error "Could not find macdeployqt. Please install Qt 6 (e.g. brew install qt@6)."
+    exit 1
+fi
+
+info "Using macdeployqt: $DEPLOYQT"
+
+# Use macdeployqt to include libraries, ad-hoc sign, and create dmg
 if [ "$B_BUILDTYPE" = "Release" ]; then
-    info "Building Release disk image (dmg)"
-    "$DEPLOYQT" Barrier.app -dmg \
+    info "Deploying Qt frameworks into Barrier.app"
+    "$DEPLOYQT" Barrier.app \
     -executable="$B_BARRIERC" \
     -executable="$B_BARRIERS" || exit 1
-    mv "Barrier.dmg" "Barrier-$B_VERSION.dmg" || exit 1
+    info "Applying ad-hoc code signature to Barrier.app"
+    codesign --force --deep --sign - Barrier.app || exit 1
+    info "Building Release disk image (dmg)"
+    rm -f "Barrier-$B_VERSION.dmg"
+    hdiutil create -volname "Barrier" -srcfolder Barrier.app -ov -format UDZO "Barrier-$B_VERSION.dmg" || exit 1
     success "Created Barrier-$B_VERSION.dmg"
 else
     warn "Disk image (dmg) only created for Release builds"
@@ -69,5 +98,6 @@ else
     "$DEPLOYQT" Barrier.app -no-strip \
     -executable="$B_BARRIERC" \
     -executable="$B_BARRIERS" || exit 1
+    codesign --force --deep --sign - Barrier.app || true
     success "Bundle created successfully"
 fi

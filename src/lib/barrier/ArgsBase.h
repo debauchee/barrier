@@ -48,6 +48,10 @@ public:
 #if WINAPI_XWINDOWS
     bool                m_disableXInitThreads;
 #endif
+#if WINAPI_LIBEI
+    bool                m_useEi;
+    bool                m_usePortal;
+#endif
     bool                m_shouldExit;
     String                m_barrierAddress;
     bool                m_enableCrypto;
